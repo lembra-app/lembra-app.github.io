@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "node tools/build-sw.mjs",
+    "icons": "node tools/make-icons.mjs",
     "test": "node --test tests/js/*.test.mjs"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "fake-indexeddb": "^6.0.0"
   }
 }

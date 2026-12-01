@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes em JS (FSRS e "servidor local") com o Node que fica em .node/ (fora do git).
+# Gera o service worker (npm run build) e roda os testes em JS (FSRS, "servidor local", backup, PWA) com o Node que fica em .node/ (fora do git).
 # Não instala nada fora desta pasta: o cache do npm também fica em .node/.
 # Uso:  bash test-js.sh
 set -e
@@ -19,4 +19,6 @@ export npm_config_update_notifier=false
 echo "Node $(node --version)"
 # só instala as dependências de teste (fake-indexeddb) na primeira vez
 [ -d node_modules ] || npm install --no-audit --no-fund
+echo "Gerando static/sw.js e static/version.js (npm run build)"
+npm run build --silent
 npm test

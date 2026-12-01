@@ -617,6 +617,10 @@ def get_image(iid: str, user: User, conn: Conn):
 
 
 # ---------- front-end ----------
+# A pasta static/ é um site estático puro: o index.html é servido exatamente como está (a mesma
+# coisa que a hospedagem estática fará). Aqui só se acrescenta, em desenvolvimento, o recarregador
+# automático e a marca "LEMBRA_DEV" que impede o service worker de atrapalhar a recarga.
+DEV_FLAG = "<script>window.LEMBRA_DEV=true</script>"
 DEV_SCRIPT = """<script>
 (()=>{let cur=null;
 async function tick(){try{const r=await fetch('/__dev/version',{cache:'no-store'});const j=await r.json();
@@ -633,14 +637,13 @@ def _static_version() -> str:
     return f"{STARTED}:{_static_mtime()}"
 
 
-def _with_asset_versions(html: str) -> str:
-    """Põe ?v=<mtime> no CSS e no JS: mudou um arquivo de static/, o navegador (Safari do iPhone
-    incluso) busca a versão nova em vez de misturar HTML novo com CSS/JS antigo do cache."""
-    v = _static_mtime()
-    html = (html.replace('href="/style.css"', f'href="/style.css?v={v}"')
-                .replace('src="/app.js"', f'src="/app.js?v={v}"'))
-    # import map: só os valores ganham ?v= (as chaves são os nomes que o app.js importa)
-    return re.sub(r'("/[\w.-]+\.js"\s*:\s*)"(/[\w.-]+\.js)"', rf'\1"\2?v={v}"', html)
+class NoCacheStatic(StaticFiles):
+    """Sempre revalida (ETag): sem reescrever links com ?v=, o navegador não mistura HTML novo com JS velho."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
 
 
 if DEV:
@@ -651,11 +654,10 @@ if DEV:
 
 @app.get("/", include_in_schema=False)
 def index():
-    headers = {"Cache-Control": "no-store" if DEV else "no-cache"}
-    html = _with_asset_versions((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
-    if DEV:  # só em desenvolvimento: injeta o recarregador automático
-        html = html.replace("</body>", DEV_SCRIPT + "\n</body>")
-    return HTMLResponse(html, headers=headers)
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    if DEV:  # só em desenvolvimento
+        html = html.replace("</head>", DEV_FLAG + "\n</head>").replace("</body>", DEV_SCRIPT + "\n</body>")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store" if DEV else "no-cache"})
 
 
-app.mount("/", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/", NoCacheStatic(directory=STATIC_DIR), name="static")

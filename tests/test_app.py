@@ -467,38 +467,35 @@ def test_dev_reload_script_only_in_dev(monkeypatch):
     assert r.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("dev", [False, True])
-def test_index_loads_versioned_css_and_js(monkeypatch, dev):
-    import re
-    monkeypatch.setattr(main, "DEV", dev)
+def test_index_is_served_as_is_without_rewriting(monkeypatch):
+    """O index.html tem de funcionar numa hospedagem estática: o servidor não reescreve nada."""
+    monkeypatch.setattr(main, "DEV", False)
     c = TestClient(app)
-    html = c.get("/").text
-    css = re.search(r'href="(/style\.css\?v=\d+)"', html)
-    js = re.search(r'src="(/app\.js\?v=\d+)"', html)
-    assert css and js, html
-    assert html.index(js.group(1)) > html.index('<div id="app">')  # o script continua no fim do body
-    for url, kind in ((css.group(1), "text/css"), (js.group(1), "javascript")):
-        r = c.get(url)
-        assert r.status_code == 200 and kind in r.headers["content-type"] and r.text.strip()
+    assert c.get("/").text == (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "?v=" not in c.get("/").text
 
 
-def test_local_modules_are_versioned_in_the_import_map():
-    import json as _json
-    import re as _re
+def test_static_files_use_relative_paths_and_revalidate():
+    import re
+    html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert not re.search(r'(?:href|src)="/', html)  # nada de caminho absoluto (qualquer raiz de domínio)
+    c = TestClient(app)
+    for f in ("style.css", "app.js", "sw.js", "manifest.webmanifest"):
+        r = c.get("/" + f)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", f
+
+
+def test_dev_marks_page_so_the_service_worker_stays_off(monkeypatch):
+    monkeypatch.setattr(main, "DEV", True)
     html = TestClient(app).get("/").text
-    m = _re.search(r'<script type="importmap">(.*?)</script>', html, _re.S)
-    imports = _json.loads(m.group(1))["imports"]
-    assert set(imports) == {"/local-api.js", "/store.js", "/scheduler.js"}
-    for key, val in imports.items():
-        assert _re.fullmatch(_re.escape(key) + r"\?v=\d+", val), val
-        assert TestClient(app).get(val).status_code == 200
-    assert html.index("importmap") < html.index("/app.js")
+    assert "window.LEMBRA_DEV=true" in html
+    assert html.index("LEMBRA_DEV") < html.index("pwa.js")  # a marca vem antes do script que decide
 
 
 def test_theme_choice_is_applied_before_the_css():
     html = TestClient(app).get("/").text
     assert "lembra-tema" in html and "dataset.theme" in html
-    assert html.index("lembra-tema") < html.index("/style.css")  # sem piscar o tema errado
+    assert html.index("lembra-tema") < html.index("style.css")  # sem piscar o tema errado
 
 
 def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):

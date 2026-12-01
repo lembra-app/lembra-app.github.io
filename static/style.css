@@ -1,10 +1,10 @@
 /* Lembra — identidade visual: rosa pastel, Fredoka (títulos) + Nunito (texto).
-   Fontes em /fonts (licença SIL OFL 1.1, arquivos OFL-*.txt na mesma pasta). */
-@font-face{font-family:"Fredoka";font-style:normal;font-weight:500;font-display:swap;src:url(/fonts/fredoka-latin-500-normal.woff2) format("woff2")}
-@font-face{font-family:"Fredoka";font-style:normal;font-weight:600;font-display:swap;src:url(/fonts/fredoka-latin-600-normal.woff2) format("woff2")}
-@font-face{font-family:"Nunito";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/nunito-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Nunito";font-style:normal;font-weight:600;font-display:swap;src:url(/fonts/nunito-latin-600-normal.woff2) format("woff2")}
-@font-face{font-family:"Nunito";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/nunito-latin-700-normal.woff2) format("woff2")}
+   Fontes em fonts/ (licença SIL OFL 1.1, arquivos OFL-*.txt na mesma pasta). */
+@font-face{font-family:"Fredoka";font-style:normal;font-weight:500;font-display:swap;src:url(fonts/fredoka-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Fredoka";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/fredoka-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:400;font-display:swap;src:url(fonts/nunito-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/nunito-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:700;font-display:swap;src:url(fonts/nunito-latin-700-normal.woff2) format("woff2")}
 
 /* Fundo branco e superfícies neutras; o rosa pastel aparece só nos detalhes.
    Contraste conferido (WCAG AA, 4,5:1) para todo texto; valores no PROGRESSO.md. */
@@ -289,3 +289,59 @@ h2 .linkbtn{font-family:var(--f-text);font-size:.82rem}
 .note .ico{color:var(--g2);margin-top:2px}
 .note p{margin:0;font-size:.88rem;color:var(--ink);line-height:1.45}
 @media(prefers-reduced-motion:no-preference){.switch,.switch::after{transition:background-color .2s ease,transform .2s ease}}
+
+/* aviso de nova versão (service worker) */
+.upd{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);background:var(--ink);color:var(--bg);padding:6px 8px 6px 18px;border-radius:99px;box-shadow:var(--shadow-up);font-size:.9rem;font-weight:700;white-space:nowrap}
+.upd button{font:inherit;font-weight:700;border:0;border-radius:99px;min-height:40px;padding:0 14px;cursor:pointer}
+.upd .upd-go{background:var(--btn);color:#3A2E39}
+.upd .upd-later{background:transparent;color:inherit;opacity:.8}
+
+/* iOS: campos com menos de 16px fazem o Safari dar zoom ao focar */
+input,select,textarea{font-size:max(16px,1em)}
+
+/* áreas seguras (notch, barra inferior e laterais no modo paisagem) com o app instalado */
+body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+.wrap{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.study .stage{padding-left:16px;padding-right:16px}
+
+/* lembrete de backup (tela inicial) */
+.bk-remind{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-top:12px;background:var(--peach);color:var(--peach-ink);border-radius:var(--r-card);padding:12px 14px;font-size:.9rem;font-weight:600}
+.bk-remind .btn.small.primary{color:#3A2E39}
+.bk-status{display:grid;gap:4px;font-size:.9rem;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.radios{display:grid;gap:8px;margin-top:4px}
+.radio{display:flex;gap:12px;align-items:flex-start;border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;cursor:pointer;background:var(--card)}
+.radio input{margin-top:4px;width:20px;height:20px;accent-color:var(--acc);flex:none}
+.radio small{display:block;color:var(--mut);font-weight:400;font-size:.84rem;margin-top:2px}
+.radio:has(input:checked){border-color:var(--acc);background:var(--accbg)}
+
+/* iPad e telas largas (a partir de 768px) */
+@media(min-width:768px){
+  .wrap{max-width:960px;padding-left:24px;padding-right:24px}
+  .top{padding-left:max(16px,calc((100% - 960px)/2 + 24px));padding-right:max(16px,calc((100% - 960px)/2 + 24px))}
+  .brand{font-size:1.9rem}
+  .hero{padding:22px}
+  .stat b{font-size:2.4rem}
+  .grid,.grid.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .item.subj{min-height:190px}
+  .modal{max-width:520px}.modal.wide{max-width:640px}
+  .btn{min-height:48px}
+  .icon{width:48px;height:48px}
+  /* estudo: card maior e botões de nota confortáveis para o dedo */
+  .flash{max-width:780px;min-height:min(440px,52vh);padding:48px 44px}
+  .txt{font-size:2rem}
+  .ans .txt{font-size:1.55rem}
+  .flash.showing .side:first-child .txt{font-size:1.25rem}
+  .cimg{max-height:34vh}
+  .dock .in{max-width:780px}
+  .rates{gap:12px}
+  .rate{min-height:76px;font-size:1.08rem}
+  .rate small{font-size:.82rem}
+  .counts{font-size:.85rem}.counts b{font-size:1.4rem}
+  .done{max-width:520px;padding:48px 36px}
+}
+/* iPad na horizontal: a altura é curta, o card do estudo não pode empurrar os botões para fora */
+@media(min-width:768px) and (orientation:landscape) and (max-height:900px){
+  .flash{min-height:min(360px,46vh);padding:32px 40px}
+  .txt{font-size:1.8rem}
+  .rate{min-height:68px}
+}

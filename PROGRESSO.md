@@ -1,6 +1,6 @@
 # Lembra (app-lisi) — onde paramos
 
-Última sessão: terça, 01/12/2026. Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
+Última sessão: terça, 01/12/2026 (passo 2 de 3 concluído: PWA, offline e backup). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
 ## Como rodar
 
@@ -9,7 +9,7 @@ cd ~/app-lisi
 bash dev.sh          # http://localhost:8000 (só neste Mac) — recarrega sozinho ao salvar arquivos
 bash dev.sh --lan    # também na sua rede, para abrir no iPad/iPhone
 pytest               # testes do backend Python (guardado para sync futura)
-bash test-js.sh      # testes em JS (FSRS e "servidor local") com o Node local de .node/
+bash test-js.sh      # roda `npm run build` (sw.js) e os testes em JS (FSRS, servidor local, backup, PWA) com o Node de .node/
 ```
 
 O `dev.sh` só serve os arquivos da tela; **os dados não passam mais pelo servidor**. O `backup.sh`
@@ -21,8 +21,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 ## Arquitetura (desde 01/12/2026): o app roda 100% no navegador
 
 O app roda inteiro no aparelho da Lisi (iPad, às vezes iPhone), **sem servidor**: os dados ficam no
-navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (próximos: PWA/offline/backup e publicação em
-hospedagem estática gratuita).
+navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (feito). O passo 2 (PWA, offline, backup, iPad) está logo abaixo; falta o passo 3: publicar `static/`.
 
 - A tela não foi reescrita: o `api(method, path, body)` do `app.js` chama `static/local-api.js`, que
   responde às **mesmas rotas `/api/...` e com os mesmos JSONs** do `app/main.py` (mesmas validações e
@@ -38,7 +37,7 @@ hospedagem estática gratuita).
 - Sem login: usuário local único. "Hoje", fim do dia e data da prova pelo fuso do aparelho.
 - Na primeira gravação o app pede armazenamento persistente (`navigator.storage.persist()`), sem
   bloquear se o navegador negar.
-- O `index.html` tem um *import map* dos módulos; o servidor de desenvolvimento põe `?v=` neles.
+- O `index.html` é um site estático puro, com caminhos relativos (sem import map e sem `?v=`): o `python3 -m http.server` dentro de `static/` já serve o app. O FastAPI só serve a pasta (sempre revalidando) e, no dev, injeta o recarregador.
 - **Atenção:** cada aparelho (e cada navegador) tem os **seus próprios dados** até existir backup/sync.
   O que a Lisi criar no iPad não aparece no iPhone. Limpar os dados do site no Safari apaga tudo.
 - O backend Python (`app/`) fica no repositório, sem uso pela tela, para uma sincronização futura.
@@ -156,3 +155,50 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `tests/test_app.py` — testes do backend Python (`pytest`)
 - `prototype/index.html` — versão antiga, só no navegador
 - `dev.sh` — servidor de desenvolvimento · `backup.sh` — backup dos dados
+
+## Passo 2 (01/12/2026): instalável, offline, backup e iPad
+
+**Instalar no iPad/iPhone:** abra o endereço do app no **Safari** → Compartilhar → **Adicionar à Tela de Início**.
+Abrindo pelo ícone, o app roda em tela cheia e funciona sem internet (o primeiro acesso precisa de internet para
+guardar os arquivos). Ícones PNG (192, 512, maskable e o de 180 do iOS) ficam em `static/icons/`, gerados do
+`static/icon.svg` com `npm run icons` (`tools/make-icons.mjs`, usa `@resvg/resvg-js`); só precisa rodar se o SVG mudar.
+O ícone ainda é o azul antigo; se quiser o rosa da identidade nova, é só trocar o `icon.svg` e rodar `npm run icons`.
+
+**Offline e atualização (`static/sw.js`):**
+- `npm run build` (`tools/build-sw.mjs`) lista os arquivos de `static/`, calcula um hash do conteúdo e escreve a lista de
+  pré-cache e a versão em `sw.js` (e a versão em `version.js`). **Rode antes de publicar** (o `bash test-js.sh` já roda).
+  O teste `tests/js/pwa.test.mjs` falha se `sw.js`/`version.js` estiverem velhos ou a lista não bater com a pasta.
+- Cache-first de tudo; caches de versões antigas são apagados no `activate`. Abrir o app sempre entrega o `index.html` guardado.
+- Versão nova: o SW novo **espera**; a tela mostra "Nova versão disponível · Atualizar / Depois". Só ao tocar em Atualizar
+  ele ativa e a página recarrega (nunca sozinho no meio de um estudo). Os dados ficam no IndexedDB e não são tocados.
+  O app procura versão nova ao abrir, ao voltar para a tela (a cada 10 min no máximo) e de hora em hora.
+- No dev (servidor com `LEMBRA_DEV`, o `dev.sh`) o SW **não** é registrado (e qualquer SW antigo é removido), para não
+  atrapalhar a recarga automática. Para testar o offline no dev, abra `http://localhost:8000/?sw=1`.
+- Instalado, o app pede `navigator.storage.persist()` ao abrir.
+- Observação: o painel de navegador embutido do app Claude não suporta service worker; o offline foi testado num Chrome
+  de verdade (derrubando o servidor, recarregando, estudando e criando card com imagem sem rede).
+
+**Backup (Configurações → "Backup e dados"):**
+- **Exportar backup** gera `lembra-backup-AAAA-MM-DD.lembra` (JSON `{format:"lembra-backup", version:1, exportedAt, appVersion,
+  settings, subjects, decks, cards, revlog, images:[{id,type,base64,created}]}`). No iPad/iPhone abre a folha de compartilhar
+  (salve em **Arquivos/iCloud**); sem isso, baixa o arquivo. Se o Safari exigir um toque novo para compartilhar, aparece
+  "Backup pronto" com o botão. A data do último backup fica salva no aparelho (store `meta`).
+- **Importar backup:** escolhe o arquivo, valida formato/versão/estrutura e mostra o resumo ("12 matérias, 340 cards, 85 imagens,
+  exportado em 03/12/2026") antes de aplicar. Dois modos: **Juntar** (padrão: união por id; se o mesmo registro existir dos dois
+  lados, vale o de `updated` maior; histórico unido por id sem duplicar; imagens por id) e **Substituir tudo** (pede confirmação
+  forte). Excluir algo num aparelho **não** exclui no outro ao juntar. Arquivo inválido ou de versão mais nova: mensagem clara e
+  nada muda. Aplicar é uma transação só do IndexedDB (falhou no meio, nada muda).
+- **Levar dados do iPad para o iPhone:** no iPad, Exportar → salvar em Arquivos (iCloud); no iPhone, Importar → escolher o arquivo
+  → "Juntar com o que já tenho". Cada aparelho continua com a sua cópia: não há sincronização automática.
+- A tela mostra "Último backup: há N dias", o espaço usado (`navigator.storage.estimate()`) e se o armazenamento é persistente
+  (com botão "Proteger" se não for). Na tela inicial, com cards e backup há mais de 7 dias (ou nunca), aparece uma faixa
+  "Fazer backup / Depois" ("Depois" esconde por 3 dias).
+- Banco agora na **versão 2**: toda matéria, baralho, card e configuração tem `updated` (ms), preenchido automaticamente em toda
+  gravação (`store.js`, `tx().put`); o upgrade preenche os dados antigos com a data de criação/último estudo.
+- O formato do arquivo (`static/backup.js`) é o mesmo que a sync futura poderá usar.
+
+**iPad:** a partir de 768px o conteúdo vai a 960px, listas em 2 colunas, card de estudo maior (780px) e botões de nota mais altos,
+com ajuste para a horizontal. Campos com fonte ≥ 16px (o iOS não dá zoom). Áreas seguras (notch/barra inferior) respeitadas
+com `viewport-fit=cover`. Capturas em `design/capturas/` (iPad 820x1180 e 1180x820, iPad Pro 1024x1366, iPhone 390x844; claro e escuro).
+
+**Para publicar (passo 3):** `npm run build` e publique a pasta `static/` inteira numa hospedagem estática (HTTPS). Sem Python.

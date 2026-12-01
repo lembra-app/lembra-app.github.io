@@ -6,6 +6,10 @@
 
 export const DB_NAME = 'lembra';
 
+/** Stores cujos registros ganham `updated` a cada gravação. */
+export const STAMPED = ['subjects', 'decks', 'cards', 'settings'];
+const isStamped = (store) => STAMPED.includes(store);
+
 const UPGRADES = [
   // v1: os mesmos dados do servidor, no formato que a tela usa (camelCase)
   (db) => {
@@ -20,6 +24,23 @@ const UPGRADES = [
     db.createObjectStore('images', { keyPath: 'id' });   // { id, blob, type, created }
     db.createObjectStore('settings', { keyPath: 'id' }); // { id: 'local', newPerDay, retention }
     db.createObjectStore('meta', { keyPath: 'k' });      // { k, v }
+  },
+  // v2: campo `updated` (ms) em matérias, baralhos, cards e configurações, para juntar backups
+  // ("fica o modificado mais recentemente"). Nos dados que já existem, vale a data de criação/estudo.
+  (db, transaction) => {
+    for (const name of STAMPED) {
+      const store = transaction.objectStore(name);
+      store.openCursor().onsuccess = (e) => {
+        const cur = e.target.result;
+        if (!cur) return;
+        const v = cur.value;
+        if (typeof v.updated !== 'number') {
+          v.updated = Math.max(v.created || 0, v.last || 0);
+          cur.update(v);
+        }
+        cur.continue();
+      };
+    }
   },
 ];
 export const DB_VERSION = UPGRADES.length;
@@ -70,7 +91,10 @@ export async function tx(stores, mode, fn) {
     get: (store, key) => req(t.objectStore(store).get(key)),
     all: (store) => req(t.objectStore(store).getAll()),
     byIndex: (store, index, query) => req(t.objectStore(store).index(index).getAll(query)),
-    put: (store, value) => req(t.objectStore(store).put(value)),
+    // `updated` é preenchido em toda gravação; `raw` guarda o registro como veio (importação de backup)
+    put: (store, value, opts) => req(t.objectStore(store).put(
+      isStamped(store) && !(opts && opts.raw) ? { ...value, updated: Date.now() } : value)),
+    clear: (store) => req(t.objectStore(store).clear()),
     del: (store, key) => req(t.objectStore(store).delete(key)),
   };
   let result;

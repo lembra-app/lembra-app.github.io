@@ -57,8 +57,11 @@ function fmtIvl(ms){
 // IndexedDB deste aparelho. O resto da tela continua falando "com a API" como antes.
 const S={subjects:[],decks:[],cards:[],revlog:[],settings:{newPerDay:20,retention:0.9},user:null,auth:false};
 let ready=false;
-const local=import('/local-api.js');
+const local=import('./local-api.js');
 local.then(L=>L.onImagesDeleted(forgetMedia),()=>{});
+const backupP=import('./backup.js');
+let BK=null,backupInfo={last:null,snoozeUntil:null};
+const refreshBackupInfo=async()=>{try{backupInfo=await BK.getBackupInfo();}catch(e){}};
 async function api(method,url,body){
   const L=await local;
   const r=await L.handle(method,url,body);
@@ -353,6 +356,87 @@ function applyTheme(t){
 }
 if(window.matchMedia)matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',syncThemeColor);
 
+// ---------- backup e dados ----------
+const pl=(n,um,varios)=>n+' '+(n===1?um:varios);
+const fmtBR=iso=>{const d=new Date(iso);return isNaN(d)?'data desconhecida':pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear();};
+function infoModal(title,msg){return new Promise(res=>{
+  const o=openModal(`<h3>${esc(title)}</h3><p style="margin-top:0">${esc(msg)}</p><div class="row end"><button class="btn primary" data-x="ok">Ok</button></div>`);
+  o.onClose=()=>res();o.addEventListener('click',e=>{if(e.target.closest('[data-x]'))o.close();});
+})}
+/** Gera o arquivo e entrega (folha de compartilhar no iPad/iPhone, download no resto). true = salvou. */
+async function exportBackupFlow(){
+  if(!BK){toast('Backup indisponível neste navegador');return false;}
+  toast('Preparando o backup…');
+  let made;
+  try{made=await BK.makeBackupFile();}catch(e){console.error(e);await infoModal('Não consegui gerar o backup',e.message||'Tente de novo.');return false;}
+  const r=await BK.deliverBackup(made.file);
+  if(r==='shared'||r==='downloaded'){await BK.markBackupDone();await refreshBackupInfo();toast(r==='shared'?'Backup enviado':'Backup baixado');return true;}
+  if(r==='cancelled'){toast('Backup cancelado');return false;}
+  // o navegador exigiu um toque novo para compartilhar: o arquivo já está pronto
+  return new Promise(res=>{
+    const sm=made.summary;
+    const o=openModal(`<h3>Backup pronto</h3><p style="margin-top:0">${pl(sm.subjects,'matéria','matérias')}, ${pl(sm.cards,'card','cards')}, ${pl(sm.images,'imagem','imagens')}. Toque para salvar em Arquivos ou no iCloud.</p>
+      <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn" data-x="dl">Baixar</button><button class="btn primary" data-x="share">Salvar / compartilhar</button></div>`);
+    let saved=false;o.onClose=()=>res(saved);
+    o.addEventListener('click',async e=>{
+      const b=e.target.closest('[data-x]');if(!b)return;
+      if(b.dataset.x==='no'){o.close();return;}
+      const out=b.dataset.x==='dl'?(BK.downloadFile(made.file),'downloaded'):await BK.deliverBackup(made.file);
+      if(out==='shared'||out==='downloaded'){saved=true;await BK.markBackupDone();await refreshBackupInfo();toast('Backup salvo');o.close();}
+      else if(out==='blocked')toast('Não consegui abrir o compartilhamento. Use “Baixar”.');
+    });
+  });
+}
+/** Escolha do modo e confirmação; devolve true se importou. */
+function importBackupFlow(parsed,settingsModal){return new Promise(res=>{
+  const sm=parsed.summary;
+  const o=openModal(`<h3>Importar backup</h3>
+    <p style="margin-top:0"><b>${pl(sm.subjects,'matéria','matérias')}, ${pl(sm.cards,'card','cards')}, ${pl(sm.images,'imagem','imagens')}</b><br><span class="hint">exportado em ${esc(fmtBR(sm.exportedAt))}</span></p>
+    <div class="radios" role="radiogroup" aria-label="Como importar">
+      <label class="radio"><input type="radio" name="bkmode" value="merge" checked><span><b>Juntar com o que já tenho</b><small>Soma os dois lados. Se o mesmo item existir nos dois, fica o mais recente.</small></span></label>
+      <label class="radio"><input type="radio" name="bkmode" value="replace"><span><b>Substituir tudo</b><small>Apaga o que está neste aparelho e fica só com o backup.</small></span></label>
+    </div>
+    <p class="hint">Ao juntar, excluir algo num aparelho não exclui no outro.</p>
+    <p class="err"></p>
+    <div class="row end"><button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Importar</button></div>`);
+  o.onClose=()=>res(false);
+  o.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-x]');if(!b)return;
+    if(b.dataset.x!=='ok'){o.close();return;}
+    const mode=o.querySelector('input[name=bkmode]:checked').value;
+    if(mode==='replace'&&!await askConfirm('<b>Isso apaga tudo o que está neste aparelho</b> (matérias, cards, histórico e imagens) e restaura o backup. Não dá para desfazer.','Apagar e restaurar'))return;
+    b.disabled=true;b.textContent='Importando…';
+    try{
+      await BK.applyBackup(parsed.data,mode);
+    }catch(err){
+      console.error(err);b.disabled=false;b.textContent='Importar';
+      $('.err',o).textContent='Não consegui importar. Nada foi alterado. '+(err&&err.message?err.message:'');return;
+    }
+    for(const u of media.values())URL.revokeObjectURL(u);
+    media.clear();
+    await loadState();
+    o.onClose=null;o.close();if(settingsModal)settingsModal.close();
+    res(true);render();
+    toast(mode==='replace'?'Backup restaurado':'Backup juntado com seus dados');
+  });
+})}
+async function onBackupFile(file,settingsModal){
+  if(!file)return;
+  let parsed;
+  try{parsed=BK.parseBackup(await file.text());}
+  catch(e){await infoModal('Não deu para importar',e instanceof BK.BackupError?e.message+' Nada foi alterado.':'Não consegui ler o arquivo. Nada foi alterado.');return;}
+  await importBackupFlow(parsed,settingsModal);
+}
+async function fillBackupStatus(el){
+  if(!BK||!el.isConnected)return;
+  await refreshBackupInfo();
+  const si=await BK.storageInfo();
+  if(!el.isConnected)return;
+  const space=si.usage==null?'não disponível':BK.fmtMB(si.usage);
+  const pers=si.persisted===true?'protegido contra limpeza automática':si.persisted===false?'o navegador pode apagar se faltar espaço':'não informado';
+  el.innerHTML=`<div>Último backup: <b>${esc(BK.daysAgoText(backupInfo.last))}</b></div><div>Espaço usado: <b>${esc(space)}</b></div><div>Armazenamento: <b>${esc(pers)}</b>${si.persisted===false&&navigator.storage&&navigator.storage.persist?' <button type="button" class="linkbtn" data-x="persist">Proteger</button>':''}</div>`;
+}
+
 // ---------- configurações ----------
 const MAX_NEW=100000; // na prática, sem teto (o mesmo valor que a API aceita)
 function openSettings(){
@@ -366,17 +450,30 @@ function openSettings(){
     <div class="field"><span class="lb" id="tema-lb">Tema</span>
       <div class="seg" role="radiogroup" aria-labelledby="tema-lb">${THEMES.map(([v,l])=>`<button type="button" role="radio" data-theme-opt="${v}" aria-checked="${getTheme()===v}">${l}</button>`).join('')}</div>
       <p class="hint">Automático segue o modo claro/escuro do aparelho. A escolha vale só neste aparelho e muda na hora.</p></div>
-    <p class="hint">Seus dados ficam só neste aparelho, neste navegador.</p>
-    <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
+    <div class="field backup"><span class="lb">Backup e dados</span>
+      <p class="hint" style="margin-top:0">Seus dados ficam só neste aparelho, neste navegador. Faça backup de vez em quando e use o arquivo para levar tudo do iPad para o iPhone.</p>
+      <div class="bk-status" id="bk-status" aria-live="polite">Carregando…</div>
+      <div class="row" style="margin-top:12px"><button type="button" class="btn" data-x="export">Exportar backup</button><label class="btn">Importar backup<input type="file" id="bk-file"></label></div>
+      <p class="hint">Ao juntar dois aparelhos, excluir algo num não exclui no outro.</p></div>
+    <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`,{wide:true});
+  fillBackupStatus($('#bk-status',o));
+  $('#bk-file',o).addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';await onBackupFile(f,o);});
   o.addEventListener('click',async e=>{
     const tb=e.target.closest('[data-theme-opt]');
     if(tb){applyTheme(tb.dataset.themeOpt);o.querySelectorAll('[data-theme-opt]').forEach(x=>x.setAttribute('aria-checked',String(x===tb)));return;}
     const b=e.target.closest('[data-x]');if(!b)return;
+    if(b.dataset.x==='export'){await exportBackupFlow();fillBackupStatus($('#bk-status',o));return;}
+    if(b.dataset.x==='persist'){const ok=await navigator.storage.persist().catch(()=>false);toast(ok?'Dados protegidos':'O navegador não liberou agora. Instale na Tela de Início e tente de novo.');fillBackupStatus($('#bk-status',o));return;}
     if(b.dataset.x==='ok'){
       S.settings=await api('PUT','/api/settings',{newPerDay:Math.max(0,Math.min(MAX_NEW,parseInt($('#npd',o).value,10)||0)),retention:parseFloat($('#ret',o).value)||0.9});
       o.close();render();toast('Configurações salvas');
     }else o.close();
   });
+}
+function backupReminder(){
+  if(!BK||!BK.reminderDue(backupInfo,S.cards.length))return '';
+  const txt=backupInfo.last?`Seu último backup foi ${BK.daysAgoText(backupInfo.last)}.`:'Você ainda não fez backup dos seus cards.';
+  return `<div class="bk-remind" role="note"><span>${txt} Que tal salvar uma cópia?</span><span class="row" style="flex:none"><button class="btn small" data-a="backup-later">Depois</button><button class="btn small primary" data-a="backup-now">Fazer backup</button></span></div>`;
 }
 
 // ---------- telas ----------
@@ -391,6 +488,7 @@ function viewHome(){
   const list=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   return `<header class="top"><div class="brand">Lembra<i>.</i></div><button class="icon" data-a="settings" aria-label="Configurações">${ic('settings')}</button></header>
   <main class="wrap">
+    ${backupReminder()}
     <section class="hero">
       <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos hoje</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
       ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled>${S.cards.length?`${ic('check')}Tudo em dia por hoje`:'Crie seu primeiro card para começar'}</button>`}
@@ -600,6 +698,8 @@ app.addEventListener('click',async e=>{
     const h=curHash();
     switch(a.dataset.a){
       case 'settings':openSettings();break;
+      case 'backup-now':await exportBackupFlow();render();break;
+      case 'backup-later':await BK.snoozeBackupReminder(3);await refreshBackupInfo();render();break;
       case 'show':await showAnswer();break;
       case 'rate':rate(+a.dataset.g);break;
       case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
@@ -656,6 +756,7 @@ window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});
   syncThemeColor();
   try{await loadState();}
   catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
+  try{BK=await backupP;await refreshBackupInfo();}catch(e){console.error(e);}
   ready=true;render();
 })();
 })();
