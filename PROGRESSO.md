@@ -27,7 +27,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 - Banco com versão e migrações (`MIGRATIONS` em `app/db.py`); imagens órfãs são limpas sem varrer todos os cards.
 - Um card só aceita imagens enviadas pelo próprio usuário.
 - Recarga automática: `app/` reinicia o servidor, `static/` recarrega a página.
-- 27 testes automáticos (`pytest`) passando.
+- 28 testes automáticos (`pytest`) passando.
 
 ## Decisões
 

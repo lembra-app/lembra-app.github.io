@@ -32,11 +32,14 @@ cd app-lisi
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Abra http://localhost:8000 (no modo teste não precisa de conta; com `LEMBRA_AUTH=1`, crie a conta).
-No iPhone (mesmo Wi-Fi): `http://<IP-do-Mac>:8000` (Safari → Compartilhar → Adicionar à Tela de Início).
+Assim o servidor só aceita conexões deste Mac. Para abrir no iPhone (mesmo Wi-Fi), troque para
+`--host 0.0.0.0` e use `http://<IP-do-Mac>:8000` (Safari → Compartilhar → Adicionar à Tela de Início).
+Com o login desligado, qualquer um na rede vê e apaga os dados: faça isso só em rede de confiança.
+No modo teste o cadastro de contas fica fechado; ele só funciona com `LEMBRA_AUTH=1`.
 
 ## Configuração (variáveis de ambiente, todas opcionais)
 
@@ -66,7 +69,7 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 27 testes
+pytest          # 28 testes
 ```
 
 ## Mapa do código

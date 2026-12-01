@@ -248,6 +248,15 @@ def test_local_mode_works_without_login(monkeypatch):
     assert r.status_code == 401
 
 
+def test_register_is_closed_in_local_mode(monkeypatch):
+    monkeypatch.setattr(main, "AUTH_REQUIRED", False)
+    r = TestClient(app).post("/api/register", json={"email": "intruso@rede.com", "password": "senha-forte-123"})
+    assert r.status_code == 403
+    con = sqlite3.connect(db.DB_PATH)
+    assert con.execute("SELECT COUNT(*) FROM users WHERE email='intruso@rede.com'").fetchone()[0] == 0
+    con.close()
+
+
 def test_auth_mode_flag_is_reported():
     c, _ = new_client()
     assert c.get("/api/state").json()["auth"] is True

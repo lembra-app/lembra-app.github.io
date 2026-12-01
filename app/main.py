@@ -160,6 +160,9 @@ class Credentials(BaseModel):
 
 @app.post("/api/register")
 def register(body: Credentials, request: Request, resp: Response, conn: Conn):
+    # no modo teste não há login: um cadastro aqui herdaria os dados locais (ex.: alguém na rede com --lan)
+    if not AUTH_REQUIRED:
+        raise HTTPException(403, "O cadastro só funciona com o login ligado (LEMBRA_AUTH=1).")
     if os.environ.get("LEMBRA_ALLOW_REGISTER", "1") == "0":
         raise HTTPException(403, "O cadastro está fechado.")
     email = body.email.strip().lower()

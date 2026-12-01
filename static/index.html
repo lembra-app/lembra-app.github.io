@@ -316,7 +316,13 @@ function openCardEditor(deckId,card){
   ta('front').value=m.front.t;ta('back').value=m.back.t;
   const draw=k=>{$(`[data-th=${k}]`,o).innerHTML=m[k].imgs.map((u,i)=>`<div class="th"><img src="${esc(u)}" alt=""><button type="button" data-rm="${k}:${i}" aria-label="Remover imagem">×</button></div>`).join('')};
   draw('front');draw('back');
-  const addFiles=async(k,files)=>{
+  // uploads em andamento: "Salvar" espera todos terminarem, senão o card sairia sem a imagem
+  const pending=new Set();
+  const addFiles=(k,files)=>{
+    const p=uploadFiles(k,files).finally(()=>pending.delete(p));
+    pending.add(p);return p;
+  };
+  const uploadFiles=async(k,files)=>{
     for(const f of files){
       if(!f.type.startsWith('image/'))continue;
       if(m[k].imgs.length>=6){$('.err',o).textContent='Máximo de 6 imagens por lado.';break;}
@@ -330,7 +336,18 @@ function openCardEditor(deckId,card){
     const files=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
     if(files.length){e.preventDefault();addFiles(focus,files);}
   });
+  let saving=false;
   const save=async()=>{
+    if(saving)return false;
+    saving=true;
+    try{return await doSave();}finally{saving=false;}
+  };
+  const doSave=async()=>{
+    if(pending.size){
+      $('.err',o).textContent='Enviando imagens…';
+      while(pending.size)await Promise.all([...pending]);
+      if($('.err',o).textContent==='Enviando imagens…')$('.err',o).textContent='';
+    }
     m.front.t=ta('front').value.trim();m.back.t=ta('back').value.trim();
     if(!m.front.t&&!m.front.imgs.length){$('.err',o).textContent='A frente precisa de texto ou imagem.';return false;}
     if(!m.back.t&&!m.back.imgs.length){$('.err',o).textContent='O verso precisa de texto ou imagem.';return false;}
