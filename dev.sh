@@ -3,7 +3,7 @@
 #  - mudou um .py em app/  -> o servidor reinicia sozinho
 #  - mudou algo em static/ (ou o servidor reiniciou) -> a página abre de novo sozinha
 # Uso:  bash dev.sh          só neste Mac:  http://localhost:8000
-#       bash dev.sh --lan    também na sua rede (para testar no iPhone / mostrar para a Lisi)
+#       bash dev.sh --lan    também na sua rede (para testar no iPhone / mostrar para a usuária)
 # Tudo fica dentro desta pasta: .venv, data/ e o cache do pip desligado.
 set -e
 cd "$(dirname "$0")"

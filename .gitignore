@@ -10,4 +10,9 @@ backups/
 # referências e capturas do design (ficam só no Mac)
 design/
 node_modules/
+.node
 .node/
+
+# configuração local do Claude Code (worktrees, permissões) e backups do app
+.claude/
+*.lembra

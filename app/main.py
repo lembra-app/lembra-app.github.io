@@ -618,15 +618,16 @@ def get_image(iid: str, user: User, conn: Conn):
 
 # ---------- front-end ----------
 # A pasta static/ é um site estático puro: o index.html é servido exatamente como está (a mesma
-# coisa que a hospedagem estática fará). Aqui só se acrescenta, em desenvolvimento, o recarregador
-# automático e a marca "LEMBRA_DEV" que impede o service worker de atrapalhar a recarga.
-DEV_FLAG = "<script>window.LEMBRA_DEV=true</script>"
-DEV_SCRIPT = """<script>
+# coisa que a hospedagem estática fará). Em desenvolvimento, só se acrescenta um <script src> para
+# /__dev/dev.js: marca LEMBRA_DEV (o service worker fica desligado) e recarrega a página quando algo
+# muda. É um arquivo, não um script inline, para respeitar o CSP do index.html (script-src 'self').
+DEV_TAG = '<script src="/__dev/dev.js"></script>'
+DEV_JS = """window.LEMBRA_DEV=true;
 (()=>{let cur=null;
 async function tick(){try{const r=await fetch('/__dev/version',{cache:'no-store'});const j=await r.json();
 if(cur===null)cur=j.v;else if(j.v!==cur)location.reload();}catch(e){}}
 setInterval(tick,1000);tick();})();
-</script>"""
+"""
 
 
 def _static_mtime() -> int:
@@ -651,12 +652,16 @@ if DEV:
     def dev_version():
         return JSONResponse({"v": _static_version()}, headers={"Cache-Control": "no-store"})
 
+    @app.get("/__dev/dev.js", include_in_schema=False)
+    def dev_js():
+        return Response(DEV_JS, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
 
 @app.get("/", include_in_schema=False)
 def index():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     if DEV:  # só em desenvolvimento
-        html = html.replace("</head>", DEV_FLAG + "\n</head>").replace("</body>", DEV_SCRIPT + "\n</body>")
+        html = html.replace("</head>", DEV_TAG + "\n</head>")
     return HTMLResponse(html, headers={"Cache-Control": "no-store" if DEV else "no-cache"})
 
 

@@ -460,10 +460,10 @@ def test_auth_mode_flag_is_reported():
 
 
 def test_dev_reload_script_only_in_dev(monkeypatch):
-    assert "/__dev/version" not in TestClient(app).get("/").text
+    assert "/__dev/" not in TestClient(app).get("/").text
     monkeypatch.setattr(main, "DEV", True)
     r = TestClient(app).get("/")
-    assert "/__dev/version" in r.text and r.text.rstrip().endswith("</html>")
+    assert '<script src="/__dev/dev.js">' in r.text and r.text.rstrip().endswith("</html>")
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -488,14 +488,20 @@ def test_static_files_use_relative_paths_and_revalidate():
 def test_dev_marks_page_so_the_service_worker_stays_off(monkeypatch):
     monkeypatch.setattr(main, "DEV", True)
     html = TestClient(app).get("/").text
-    assert "window.LEMBRA_DEV=true" in html
-    assert html.index("LEMBRA_DEV") < html.index("pwa.js")  # a marca vem antes do script que decide
+    assert html.index("/__dev/dev.js") < html.index("pwa.js")  # a marca vem antes do script que decide
+    assert "<script>" not in html  # nada inline: o CSP (script-src 'self') bloquearia
+
+
+def test_dev_script_marks_dev_and_reloads():
+    # a rota /__dev/dev.js só é registrada quando o servidor sobe com LEMBRA_DEV=1 (conferido no navegador)
+    assert "window.LEMBRA_DEV=true" in main.DEV_JS and "/__dev/version" in main.DEV_JS
 
 
 def test_theme_choice_is_applied_before_the_css():
     html = TestClient(app).get("/").text
-    assert "lembra-tema" in html and "dataset.theme" in html
-    assert html.index("lembra-tema") < html.index("style.css")  # sem piscar o tema errado
+    theme = (main.STATIC_DIR / "theme.js").read_text(encoding="utf-8")
+    assert "lembra-tema" in theme and "dataset.theme" in theme
+    assert html.index('src="theme.js"') < html.index("style.css")  # sem piscar o tema errado
 
 
 def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):
@@ -556,13 +562,13 @@ def test_first_account_inherits_local_mode_data(tmp_path, monkeypatch):
     local.put("/api/settings", json={"newPerDay": 7, "retention": 0.85})
 
     monkeypatch.setattr(main, "AUTH_REQUIRED", True)
-    lisi, _ = new_client()  # primeira conta real
-    st = lisi.get("/api/state").json()
+    primeira, _ = new_client()  # primeira conta real
+    st = primeira.get("/api/state").json()
     assert [x["name"] for x in st["subjects"]] == ["Anatomia"]
     assert [x["front"]["t"] for x in st["cards"]] == ["Feita no modo teste"]
     assert len(st["revlog"]) == 1
     assert st["settings"] == {"newPerDay": 7, "retention": 0.85}
-    assert lisi.get(url).status_code == 200  # a imagem também veio junto
+    assert primeira.get(url).status_code == 200  # a imagem também veio junto
 
     other, _ = new_client()  # a segunda conta não herda nada
     assert other.get("/api/state").json()["cards"] == []

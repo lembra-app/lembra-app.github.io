@@ -46,7 +46,22 @@ test('index.html: caminhos relativos e tudo o que referencia existe', () => {
   assert.ok(!html.includes('importmap') && !html.includes('?v='));
   for (const needle of ['apple-touch-icon', 'apple-mobile-web-app-capable', 'apple-mobile-web-app-title" content="Lembra"',
     'apple-mobile-web-app-status-bar-style', 'viewport-fit=cover']) assert.ok(html.includes(needle), needle);
-  assert.ok(html.indexOf('lembra-tema') < html.indexOf('style.css'));
+  assert.ok(html.indexOf('src="theme.js"') < html.indexOf('style.css'), 'tema antes do CSS (sem piscar)');
+});
+
+test('CSP: só o próprio site, sem script inline', () => {
+  const html = read('index.html');
+  const m = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+  assert.ok(m, 'falta o CSP');
+  const csp = Object.fromEntries(m[1].split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
+  assert.deepEqual(csp, {
+    'default-src': "'self'", 'script-src': "'self'", 'style-src': "'self' 'unsafe-inline'", 'img-src': "'self' blob: data:",
+    'font-src': "'self'", 'connect-src': "'self'", 'worker-src': "'self'", 'manifest-src': "'self'", 'object-src': "'none'",
+    'base-uri': "'self'", 'form-action': "'none'",
+  });
+  assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'), 'CSP antes de qualquer script');
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(html), 'script inline seria bloqueado pelo CSP');
+  assert.ok(!/ on[a-z]+="/.test(html));
 });
 
 test('nenhum arquivo do app chama algo fora do próprio site', () => {

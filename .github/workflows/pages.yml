@@ -1,0 +1,62 @@
+# Publica o app (só a pasta static/) no GitHub Pages a cada push na main.
+# Antes: testes em JS e conferência de que o build do service worker foi rodado antes do commit.
+name: Publicar no GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# um deploy por vez; o mais novo espera o anterior terminar (não cancela uma publicação no meio)
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Testes em JS
+        run: node --test tests/js/*.test.mjs
+
+      - name: Build do service worker em dia?
+        run: |
+          node tools/build-sw.mjs
+          if ! git diff --exit-code -- static/sw.js static/version.js; then
+            echo "::error::static/sw.js ou static/version.js mudaram: rode 'npm run build' (ou bash test-js.sh) e faça o commit de novo."
+            exit 1
+          fi
+
+      - uses: actions/configure-pages@v6
+
+      - name: Empacotar só a pasta static/
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: static
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
