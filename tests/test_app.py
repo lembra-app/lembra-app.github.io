@@ -148,6 +148,13 @@ def test_full_study_flow():
     assert pv2["3"] != pv["3"]  # a retenção nova mudou o intervalo
 
 
+def test_new_cards_limit_has_no_200_cap():
+    c, _ = new_client()
+    assert c.put("/api/settings", json={"newPerDay": 500, "retention": 0.9}).json()["newPerDay"] == 500
+    assert c.put("/api/settings", json={"newPerDay": 100_000, "retention": 0.9}).status_code == 200
+    assert c.put("/api/settings", json={"newPerDay": -1, "retention": 0.9}).status_code == 422
+
+
 def test_retention_100_percent_is_allowed():
     c, _ = new_client()
     s, d = make_deck(c)

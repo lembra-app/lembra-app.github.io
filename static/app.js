@@ -74,13 +74,19 @@ function scopeCards(sc){
   return S.cards;
 }
 function queues(cards,now=Date.now()){
-  // sem limite diário: todos os cards novos ficam disponíveis, do mais antigo ao mais novo
-  const eod=endOfDay(now);
-  const learnNow=[],learnSoon=[],rev=[],news=[];
+  const eod=endOfDay(now),sod=startOfDay(now),lim=S.settings.newPerDay;
+  const learnNow=[],learnSoon=[],rev=[],byDeck={};
   for(const c of cards){
     if(c.state==='learning'){if(c.due<=now)learnNow.push(c);else if(c.due<=now+20*MIN)learnSoon.push(c);}
     else if(c.state==='review'){if(c.due<=eod)rev.push(c);}
-    else news.push(c);
+    else(byDeck[c.deckId]||(byDeck[c.deckId]=[])).push(c);
+  }
+  const intro={};
+  for(const r of S.revlog)if(r.ts>=sod&&r.prev==='new')intro[r.deckId]=(intro[r.deckId]||0)+1;
+  const news=[];
+  for(const k in byDeck){
+    byDeck[k].sort((a,b)=>a.created-b.created);
+    news.push(...byDeck[k].slice(0,Math.max(0,lim-(intro[k]||0))));
   }
   const by=f=>(a,b)=>a[f]-b[f];
   learnNow.sort(by('due'));learnSoon.sort(by('due'));rev.sort(by('due'));news.sort(by('created'));
@@ -284,9 +290,12 @@ async function removeCard(card){
 }
 
 // ---------- configurações ----------
+const MAX_NEW=100000; // na prática, sem teto (o mesmo valor que a API aceita)
 function openSettings(){
   const st=S.settings;
   const o=openModal(`<h3>Configurações</h3>
+    <div class="field"><label class="lb" for="npd">Cards novos por dia (em cada baralho)</label><input type="number" id="npd" min="0" max="${MAX_NEW}" step="1" inputmode="numeric" value="${st.newPerDay}">
+      <p class="hint">Quantos cards novos aparecem por dia em cada baralho. Coloque o número que quiser.</p></div>
     <div class="field"><label class="lb">Retenção desejada</label>
       <select id="ret">${[0.8,0.85,0.9,0.95,1].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
       <p class="hint">O app agenda a próxima revisão para quando sua chance de lembrar cair até esse valor, seguindo a curva do esquecimento. Mais alto = revisões mais frequentes. Em 100%, o card volta todo dia ou a cada poucos dias, sem esperar você começar a esquecer.</p></div>
@@ -296,7 +305,7 @@ function openSettings(){
   o.addEventListener('click',async e=>{
     const b=e.target.closest('[data-x]');if(!b)return;
     if(b.dataset.x==='ok'){
-      S.settings=await api('PUT','/api/settings',{newPerDay:st.newPerDay,retention:parseFloat($('#ret',o).value)||0.9});
+      S.settings=await api('PUT','/api/settings',{newPerDay:Math.max(0,Math.min(MAX_NEW,parseInt($('#npd',o).value,10)||0)),retention:parseFloat($('#ret',o).value)||0.9});
       o.close();render();toast('Configurações salvas');
     }else if(b.dataset.x==='out'){
       await api('POST','/api/logout');o.close();authMode='login';S.user=null;S.subjects=[];S.decks=[];S.cards=[];S.revlog=[];location.hash='#/';render();
@@ -317,7 +326,7 @@ function viewHome(){
   return `<header class="top"><div class="brand">Lembra<i>.</i></div><button class="icon" data-a="settings" aria-label="Configurações">${ic('settings')}</button></header>
   <main class="wrap">
     <section class="hero">
-      <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
+      <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos hoje</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
       ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled>${S.cards.length?`${ic('check')}Tudo em dia por hoje`:'Crie seu primeiro card para começar'}</button>`}
       ${S.cards.length?`<a class="btn soft" href="#/revisoes" style="width:100%">${ic('calendar')}Ver agenda de revisões</a>`:''}
     </section>
@@ -386,7 +395,8 @@ function viewAgenda(){
   let base=S.cards;
   if(agenda.subject){const ids=new Set(S.decks.filter(d=>d.subjectId===agenda.subject).map(d=>d.id));base=base.filter(c=>ids.has(c.deckId));}
   const studied=base.filter(c=>c.state==='learning'||c.state==='review');
-  const newToday=queues(base,now).news;                       // todos os novos entram em "hoje"
+  const newToday=queues(base,now).news;                       // novos liberados para hoje (respeita o limite diário)
+  const waiting=base.filter(c=>c.state==='new').length-newToday.length; // novos acima do limite de hoje
   if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div style="margin-top:12px">${emptyBox('calendar','Nada para estudar ainda','Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.')}</div></main>`;
   const cards=studied.concat(newToday);
   const counts=Array(14).fill(0);let later=0;
@@ -412,6 +422,7 @@ function viewAgenda(){
       </div>
       <h2 style="margin:16px 0 0">Próximos 14 dias</h2>
       <div class="fc">${bars}</div>
+      ${waiting>0?`<p class="hint" style="margin:6px 0 0">+${waiting} ${waiting===1?'card novo esperando':'cards novos esperando'}: o limite é ${S.settings.newPerDay} por dia em cada baralho (muda em Configurações).</p>`:''}
       ${later?`<button class="linkbtn" data-a="agenda-day" data-d="14">${agenda.day===14?ic('check'):''}Mais ${later} ${later===1?'card':'cards'} daqui a 14 dias ou mais</button>`:''}
     </div>
     <h2>${agenda.day===null?'Todos, do mais próximo ao mais distante':esc(dayTitle(agenda.day))}${agenda.day!==null?` <button class="linkbtn" data-a="agenda-day" data-d="${agenda.day}">limpar</button>`:''}</h2>

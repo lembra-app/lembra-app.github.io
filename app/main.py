@@ -257,7 +257,7 @@ class DeckRename(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    newPerDay: int = Field(ge=0, le=200)
+    newPerDay: int = Field(ge=0, le=100_000)  # quantos quiser; o teto só evita números absurdos
     retention: float = Field(ge=0.7, le=1.0)  # 1.0 = 100%: revisão o mais cedo possível (todo dia)
 
 
