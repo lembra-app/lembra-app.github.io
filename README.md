@@ -1,0 +1,65 @@
+# Lembra — flashcards com revisão espaçada
+
+Backend **FastAPI + SQLite**, tela em HTML/JS puro (sem build). Cada pessoa tem sua conta; os dados
+ficam em `data/` (banco `lembra.db` + imagens em `data/media/`).
+
+Estrutura: **Matéria → Baralho → Card** (texto + até 6 imagens por lado). A revisão usa FSRS-4.5
+(curva do esquecimento), calculada em `app/scheduler.py`.
+
+## Desenvolver (recarga automática) — o jeito mais fácil
+
+```bash
+cd ~/app-lisi
+bash dev.sh
+```
+
+Abra http://localhost:8000. Mexeu em `static/` (a tela)? A página recarrega sozinha. Mexeu em `app/`
+(o servidor)? Ele reinicia e a página recarrega. Para parar: `Ctrl+C`.
+
+**Modo teste (padrão agora):** sem tela de login, tudo usa uma conta local. Para ligar o login:
+`LEMBRA_AUTH=1 bash dev.sh`.
+
+## Rodar sem recarga (Mac/Linux)
+
+```bash
+cd app-lisi
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Abra http://localhost:8000 e crie a conta. No iPhone (mesmo Wi-Fi): `http://<IP-do-Mac>:8000`
+(Safari → Compartilhar → Adicionar à Tela de Início).
+
+## Configuração (variáveis de ambiente, todas opcionais)
+
+| Variável | Para quê |
+|---|---|
+| `LEMBRA_AUTH=1` | liga o login (e-mail + senha); desligado por padrão (modo teste) |
+| `LEMBRA_DEV=1` | recarga automática da página (o `dev.sh` já liga) |
+| `LEMBRA_DATA` | pasta dos dados (padrão `./data`) |
+| `LEMBRA_ALLOW_REGISTER=0` | fecha o cadastro depois de criar as contas que você quer |
+| `LEMBRA_COOKIE_SECURE=1` | cookie só por HTTPS (use quando publicar atrás de HTTPS) |
+
+## Publicar de verdade
+
+- Ponha atrás de HTTPS (Caddy, Nginx ou o proxy do provedor) e use `LEMBRA_COOKIE_SECURE=1`.
+- Rode com mais de um processo só se trocar o limitador de tentativas de login (hoje é em memória).
+- **Backup:** copie a pasta `data/` inteira. Com o servidor ligado, prefira
+  `sqlite3 data/lembra.db ".backup backup.db"` para o banco e copie `data/media/` junto.
+
+## Testes
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+## Mapa do código
+
+- `app/main.py` — API, login por sessão (cookie HttpOnly), upload e entrega de imagens
+- `app/scheduler.py` — FSRS-4.5 (estabilidade, dificuldade, curva do esquecimento)
+- `app/db.py` — esquema SQLite e conexões
+- `static/index.html` — a tela inteira
+- `prototype/index.html` — versão antiga, 100% no navegador, sem servidor

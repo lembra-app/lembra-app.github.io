@@ -1,0 +1,270 @@
+import os
+import sqlite3
+import tempfile
+import uuid
+
+_tmp = tempfile.mkdtemp(prefix="lembra-test-")
+os.environ["LEMBRA_DATA"] = _tmp  # antes de importar o app
+os.environ["LEMBRA_AUTH"] = "1"  # os testes de login valem para o modo com autenticação
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import db  # noqa: E402
+from app import main  # noqa: E402
+from app.main import app  # noqa: E402
+from app.scheduler import DAY, MIN, previews, retr, schedule  # noqa: E402
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 200
+
+
+def new_client(email=None):
+    c = TestClient(app)
+    email = email or f"{uuid.uuid4().hex[:8]}@teste.com"
+    r = c.post("/api/register", json={"email": email, "password": "senha-forte-123"})
+    assert r.status_code == 200, r.text
+    return c, email
+
+
+def make_deck(c):
+    s = c.post("/api/subjects", json={"name": "Anatomia", "color": "#2f9e6a"}).json()
+    d = c.post("/api/decks", json={"subjectId": s["id"], "name": "Nervos"}).json()
+    return s, d
+
+
+def card_body(deck_id, front="Pergunta", back="Resposta", fi=None, bi=None):
+    return {"deckId": deck_id, "front": {"t": front, "imgs": fi or []}, "back": {"t": back, "imgs": bi or []}}
+
+
+# ---------- agendador (paridade com o protótipo em JS) ----------
+def test_scheduler_matches_js_prototype():
+    t0 = 1_767_268_800_000
+    c = {"state": "new", "due": t0, "last": 0, "s": 0, "d": 0, "reps": 0, "lapses": 0}
+    t = t0
+    seen = []
+
+    def step(g):
+        nonlocal c, t
+        n = schedule(c, g, t, 0.9)
+        seen.append((n["state"], round(n["s"], 2), round(n["d"], 2), round((n["due"] - t) / DAY, 3)))
+        c, t = n, n["due"]
+
+    for g in (3, 3, 3, 3, 1, 3, 3, 2, 4):
+        step(g)
+    assert seen == [
+        ("review", 3.71, 5.16, 4.0), ("review", 14.81, 5.16, 15.0),
+        ("review", 49.46, 5.16, 49.0), ("review", 145.67, 5.16, 146.0),
+        ("learning", 8.78, 6.9, 0.007), ("review", 8.78, 6.9, 9.0),
+        ("review", 24.44, 6.85, 24.0), ("review", 32.83, 7.66, 33.0),
+        ("review", 145.25, 6.72, 145.0),
+    ]
+
+
+def test_preview_intervals_are_ordered():
+    now = 1_767_268_800_000
+    c = {"state": "review", "d": 5, "s": 10, "last": now - 10 * DAY, "due": now, "reps": 3, "lapses": 0}
+    p = previews(c, now, 0.9)
+    assert p[1] == 10 * MIN
+    assert p[1] < p[2] < p[3] < p[4]
+    assert [round(p[g] / DAY) for g in (2, 3, 4)] == [16, 35, 82]
+
+
+def test_retention_changes_interval():
+    now = 1_767_268_800_000
+    new = {"state": "new", "due": now, "last": 0, "s": 0, "d": 0, "reps": 0, "lapses": 0}
+    days = {r: round((schedule(new, 3, now, r)["due"] - now) / DAY) for r in (0.8, 0.9, 0.95)}
+    assert days[0.8] > days[0.9] > days[0.95]
+
+
+def test_forgetting_curve_is_90_percent_at_stability():
+    assert retr(10, 10) == pytest.approx(0.9, abs=1e-9)
+    assert retr(0, 10) == 1.0
+
+
+# ---------- autenticação ----------
+def test_auth_flow():
+    c, email = new_client()
+    assert c.get("/api/me").json()["email"] == email
+    assert c.post("/api/logout").status_code == 204
+    assert c.get("/api/me").status_code == 401
+    assert TestClient(app).get("/api/state").status_code == 401
+    bad = TestClient(app).post("/api/login", json={"email": email, "password": "errada-errada"})
+    assert bad.status_code == 401
+    ok = c.post("/api/login", json={"email": email.upper(), "password": "senha-forte-123"})
+    assert ok.status_code == 200
+    assert c.get("/api/me").status_code == 200
+
+
+def test_register_validation():
+    c, email = new_client()
+    other = TestClient(app)
+    assert other.post("/api/register", json={"email": email, "password": "outra-senha-1"}).status_code == 409
+    assert other.post("/api/register", json={"email": "x@y.com", "password": "curta"}).status_code == 422
+    assert other.post("/api/register", json={"email": "sem-arroba", "password": "senha-forte-123"}).status_code == 422
+
+
+def test_register_can_be_closed(monkeypatch):
+    monkeypatch.setenv("LEMBRA_ALLOW_REGISTER", "0")
+    r = TestClient(app).post("/api/register", json={"email": "a@b.com", "password": "senha-forte-123"})
+    assert r.status_code == 403
+
+
+def test_login_is_throttled():
+    c, email = new_client()
+    other = TestClient(app)
+    codes = [other.post("/api/login", json={"email": email, "password": "errada-errada"}).status_code for _ in range(9)]
+    assert codes[:8] == [401] * 8 and codes[8] == 429
+
+
+def test_password_is_not_stored_in_clear():
+    c, email = new_client()
+    con = sqlite3.connect(db.DB_PATH)
+    row = con.execute("SELECT pw_hash, pw_salt FROM users WHERE email=?", (email,)).fetchone()
+    con.close()
+    assert b"senha-forte-123" not in row[0] and len(row[0]) == 32 and len(row[1]) == 16
+
+
+# ---------- fluxo de dados ----------
+def test_full_study_flow():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    card = c.post("/api/cards", json=card_body(d["id"], "12 pares de quê?", "Nervos cranianos")).json()
+    assert card["state"] == "new"
+    st = c.get("/api/state").json()
+    assert [x["name"] for x in st["subjects"]] == ["Anatomia"]
+    assert st["settings"] == {"newPerDay": 20, "retention": 0.9}
+
+    pv = c.get(f"/api/cards/{card['id']}/preview").json()
+    assert pv["1"] == MIN and pv["3"] == 4 * DAY and pv["4"] == 14 * DAY
+
+    r = c.post(f"/api/cards/{card['id']}/review", json={"rating": 3}).json()
+    assert r["card"]["state"] == "review" and r["log"]["prev"] == "new"
+    st = c.get("/api/state").json()
+    assert st["cards"][0]["reps"] == 1 and len(st["revlog"]) == 1
+
+    assert c.post(f"/api/cards/{card['id']}/review", json={"rating": 9}).status_code == 422
+    assert c.put("/api/settings", json={"newPerDay": 5, "retention": 0.95}).json() == {"newPerDay": 5, "retention": 0.95}
+    pv2 = c.get(f"/api/cards/{card['id']}/preview").json()
+    assert pv2["3"] != pv["3"]  # a retenção nova mudou o intervalo
+
+
+def test_card_validation_and_edit():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    assert c.post("/api/cards", json=card_body(d["id"], "  ", "x")).status_code == 422
+    assert c.post("/api/cards", json=card_body(d["id"], "x", "")).status_code == 422
+    card = c.post("/api/cards", json=card_body(d["id"])).json()
+    up = c.put(f"/api/cards/{card['id']}", json=card_body(d["id"], "Nova", "Resp")).json()
+    assert up["front"]["t"] == "Nova" and up["state"] == "new"
+    assert c.post("/api/subjects", json={"name": "x", "color": "vermelho"}).status_code == 422
+
+
+def test_cascade_delete():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    card = c.post("/api/cards", json=card_body(d["id"])).json()
+    c.post(f"/api/cards/{card['id']}/review", json={"rating": 3})
+    assert c.delete(f"/api/subjects/{s['id']}").status_code == 204
+    st = c.get("/api/state").json()
+    assert st["subjects"] == st["decks"] == st["cards"] == st["revlog"] == []
+
+
+# ---------- isolamento entre usuários ----------
+def test_users_cannot_touch_each_other():
+    a, _ = new_client()
+    b, _ = new_client()
+    s, d = make_deck(a)
+    card = a.post("/api/cards", json=card_body(d["id"])).json()
+    assert b.get("/api/state").json()["cards"] == []
+    assert b.put(f"/api/cards/{card['id']}", json=card_body(d["id"])).status_code == 404
+    assert b.delete(f"/api/cards/{card['id']}").status_code == 404
+    assert b.get(f"/api/cards/{card['id']}/preview").status_code == 404
+    assert b.post(f"/api/cards/{card['id']}/review", json={"rating": 3}).status_code == 404
+    assert b.post("/api/cards", json=card_body(d["id"])).status_code == 404
+    assert b.post("/api/decks", json={"subjectId": s["id"], "name": "x"}).status_code == 404
+    assert b.delete(f"/api/subjects/{s['id']}").status_code == 404
+    assert len(a.get("/api/state").json()["cards"]) == 1
+
+
+# ---------- imagens ----------
+def upload(c, data=JPEG):
+    return c.post("/api/images", content=data, headers={"Content-Type": "image/jpeg"})
+
+
+def test_image_upload_and_access_control():
+    a, _ = new_client()
+    b, _ = new_client()
+    url = upload(a).json()["url"]
+    assert a.get(url).status_code == 200 and a.get(url).headers["content-type"] == "image/jpeg"
+    assert b.get(url).status_code == 404
+    assert TestClient(app).get(url).status_code == 401
+    assert upload(a, b"\x89PNG\r\n\x1a\n" + b"0" * 50).status_code == 415
+    assert upload(a, JPEG + b"0" * (6 * 1024 * 1024)).status_code == 413
+    assert a.get("/media/../../etc/passwd").status_code in (404, 422)
+
+    s, d = make_deck(a)
+    ok = a.post("/api/cards", json=card_body(d["id"], fi=[url]))
+    assert ok.status_code == 200 and ok.json()["front"]["imgs"] == [url]
+    for fake in ("https://evil.example/x.jpg", "/media/../x", "data:image/png;base64,AAAA"):
+        assert a.post("/api/cards", json=card_body(d["id"], fi=[fake])).status_code == 422
+    assert a.post("/api/cards", json=card_body(d["id"], fi=[url] * 7)).status_code == 422
+
+
+def test_unused_images_are_collected_after_an_hour():
+    a, _ = new_client()
+    s, d = make_deck(a)
+    keep, drop = upload(a).json()["url"], upload(a).json()["url"]
+    card = a.post("/api/cards", json=card_body(d["id"], fi=[keep], bi=[drop])).json()
+    con = sqlite3.connect(db.DB_PATH)
+    con.execute("UPDATE images SET created=created-7200000")  # envelhece tudo
+    con.commit()
+    con.close()
+    a.put(f"/api/cards/{card['id']}", json=card_body(d["id"], fi=[keep]))  # tira a imagem do verso
+    assert a.get(keep).status_code == 200
+    assert a.get(drop).status_code == 404
+    assert not (db.MEDIA_DIR / f"{drop.rsplit('/', 1)[-1]}.jpg").exists()
+
+
+def test_index_served():
+    r = TestClient(app).get("/")
+    assert r.status_code == 200 and "Lembra" in r.text
+
+
+# ---------- modo teste (sem login) e recarga automática ----------
+def test_local_mode_works_without_login(monkeypatch):
+    monkeypatch.setattr(main, "AUTH_REQUIRED", False)
+    c = TestClient(app)
+    st = c.get("/api/state")
+    assert st.status_code == 200 and st.json()["auth"] is False
+    s = c.post("/api/subjects", json={"name": "Direito", "color": "#d6457a"}).json()
+    d = c.post("/api/decks", json={"subjectId": s["id"], "name": "Civil"}).json()
+    card = c.post("/api/cards", json=card_body(d["id"])).json()
+    assert c.post(f"/api/cards/{card['id']}/review", json={"rating": 3}).status_code == 200
+    # outra "sessão" sem cookie enxerga os mesmos dados (é o mesmo usuário local)
+    assert [x["name"] for x in TestClient(app).get("/api/state").json()["subjects"]] == ["Direito"]
+    # o usuário local não serve para entrar quando o login for ligado
+    monkeypatch.setattr(main, "AUTH_REQUIRED", True)
+    r = TestClient(app).post("/api/login", json={"email": "modo local", "password": "x" * 12})
+    assert r.status_code == 401
+
+
+def test_auth_mode_flag_is_reported():
+    c, _ = new_client()
+    assert c.get("/api/state").json()["auth"] is True
+    assert c.get("/api/me").json()["auth"] is True
+
+
+def test_dev_reload_script_only_in_dev(monkeypatch):
+    assert "/__dev/version" not in TestClient(app).get("/").text
+    monkeypatch.setattr(main, "DEV", True)
+    r = TestClient(app).get("/")
+    assert "/__dev/version" in r.text and r.text.rstrip().endswith("</html>")
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+    (tmp_path / "index.html").write_text("a")
+    v1 = main._static_version()
+    os.utime(tmp_path / "index.html", ns=(10**18, 10**18 + 5))
+    assert main._static_version() != v1
