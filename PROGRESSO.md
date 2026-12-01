@@ -27,7 +27,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 - Banco com versão e migrações (`MIGRATIONS` em `app/db.py`); imagens órfãs são limpas sem varrer todos os cards.
 - Um card só aceita imagens enviadas pelo próprio usuário.
 - Recarga automática: `app/` reinicia o servidor, `static/` recarrega a página.
-- 28 testes automáticos (`pytest`) passando.
+- 30 testes automáticos (`pytest`) passando.
 
 ## Decisões
 
@@ -44,7 +44,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 1. Testar com a Lisi, principalmente imagens nos cards (o upload pelo navegador real só foi testado no servidor, não na tela).
 2. Testar no iPhone (`bash dev.sh --lan`, depois `http://<IP-do-Mac>:8000`).
 3. Decidir quando reativar o login e, se for publicar, colocar atrás de HTTPS (`LEMBRA_COOKIE_SECURE=1`) e agendar o `backup.sh`.
-4. Dividir `app/main.py` (routers) e `static/index.html` (style.css + app.js) quando for crescer.
+4. Dividir `app/main.py` (routers) quando for crescer.
 5. Salvar o roteiro de teste ponta a ponta da tela (Playwright) em `tests/`.
 6. Ideias em aberto: cards de lacuna (cloze), estatísticas, importar CSV/Anki, IA para gerar cards, modo offline, fuzz nos intervalos.
 
@@ -53,7 +53,9 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 - `app/main.py` — API, login (desligado no modo teste), imagens, recarga automática
 - `app/scheduler.py` — FSRS-4.5
 - `app/db.py` — esquema SQLite e migrações
-- `static/index.html` — a tela inteira
+- `static/index.html` — estrutura da página (head, manifest, ícone); carrega o CSS e o JS com `?v=` para não pegar cache velho
+- `static/style.css` — todo o visual (cores, tema claro/escuro, layout)
+- `static/app.js` — toda a lógica da tela (telas, editor, estudo, agenda, chamadas à API)
 - `tests/test_app.py` — testes
 - `prototype/index.html` — versão antiga, só no navegador
 - `dev.sh` — servidor de desenvolvimento · `backup.sh` — backup dos dados

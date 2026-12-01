@@ -531,9 +531,20 @@ setInterval(tick,1000);tick();})();
 </script>"""
 
 
+def _static_mtime() -> int:
+    return max((p.stat().st_mtime_ns for p in STATIC_DIR.rglob("*") if p.is_file()), default=0)
+
+
 def _static_version() -> str:
-    mt = max((p.stat().st_mtime_ns for p in STATIC_DIR.rglob("*") if p.is_file()), default=0)
-    return f"{STARTED}:{mt}"
+    return f"{STARTED}:{_static_mtime()}"
+
+
+def _with_asset_versions(html: str) -> str:
+    """Põe ?v=<mtime> no CSS e no JS: mudou um arquivo de static/, o navegador (Safari do iPhone
+    incluso) busca a versão nova em vez de misturar HTML novo com CSS/JS antigo do cache."""
+    v = _static_mtime()
+    return (html.replace('href="/style.css"', f'href="/style.css?v={v}"')
+                .replace('src="/app.js"', f'src="/app.js?v={v}"'))
 
 
 if DEV:
@@ -545,10 +556,10 @@ if DEV:
 @app.get("/", include_in_schema=False)
 def index():
     headers = {"Cache-Control": "no-store" if DEV else "no-cache"}
+    html = _with_asset_versions((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
     if DEV:  # só em desenvolvimento: injeta o recarregador automático
-        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("</body>", DEV_SCRIPT + "\n</body>")
-        return HTMLResponse(html, headers=headers)
-    return FileResponse(STATIC_DIR / "index.html", headers=headers)
+        html = html.replace("</body>", DEV_SCRIPT + "\n</body>")
+    return HTMLResponse(html, headers=headers)
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR), name="static")

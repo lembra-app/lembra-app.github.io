@@ -271,6 +271,21 @@ def test_dev_reload_script_only_in_dev(monkeypatch):
     assert r.headers["cache-control"] == "no-store"
 
 
+@pytest.mark.parametrize("dev", [False, True])
+def test_index_loads_versioned_css_and_js(monkeypatch, dev):
+    import re
+    monkeypatch.setattr(main, "DEV", dev)
+    c = TestClient(app)
+    html = c.get("/").text
+    css = re.search(r'href="(/style\.css\?v=\d+)"', html)
+    js = re.search(r'src="(/app\.js\?v=\d+)"', html)
+    assert css and js, html
+    assert html.index(js.group(1)) > html.index('<div id="app">')  # o script continua no fim do body
+    for url, kind in ((css.group(1), "text/css"), (js.group(1), "javascript")):
+        r = c.get(url)
+        assert r.status_code == 200 and kind in r.headers["content-type"] and r.text.strip()
+
+
 def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
     (tmp_path / "index.html").write_text("a")

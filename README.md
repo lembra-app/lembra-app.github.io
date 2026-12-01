@@ -69,7 +69,7 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 28 testes
+pytest          # 30 testes
 ```
 
 ## Mapa do código
@@ -77,6 +77,6 @@ pytest          # 28 testes
 - `app/main.py` — API, login por sessão (cookie HttpOnly), upload e entrega de imagens
 - `app/scheduler.py` — FSRS-4.5 (estabilidade, dificuldade, curva do esquecimento)
 - `app/db.py` — esquema SQLite, migrações e conexões
-- `static/index.html` — a tela inteira
+- `static/index.html` — estrutura da página · `static/style.css` — visual · `static/app.js` — lógica da tela
 - `prototype/index.html` — versão antiga, 100% no navegador, sem servidor
 - `dev.sh` — servidor de desenvolvimento · `backup.sh` — backup dos dados
