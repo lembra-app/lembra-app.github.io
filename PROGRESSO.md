@@ -20,6 +20,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
   para outro baralho (editar card → campo "Baralho"); o histórico vai junto.
 - Revisão espaçada pela curva do esquecimento (FSRS-4.5, em `app/scheduler.py`): botões Errei / Difícil / Bom / Fácil com o intervalo previsto; retenção desejada e cards novos por dia nas Configurações. A resposta aparece na hora; os intervalos dos botões chegam logo depois.
 - Curva do esquecimento de cada card no editor; busca nos cards; atalhos (Espaço e 1–4); tema claro/escuro.
+- **Tela "Revisões"** (botão "Ver agenda de revisões" na tela inicial, rota `#/revisoes`): barras com os cards que vencem em cada um dos próximos 14 dias (toque numa barra para ver só aqueles), filtro por matéria e lista dos cards do mais próximo ao mais distante (os cards **novos liberados para hoje** entram em "hoje"; os que passam do limite diário aparecem só como aviso "esperando"), com "hoje / amanhã / em N dias", data e chance de lembrar. A lista de cards de cada baralho também mostra "volta em N dias".
 - Paleta de 24 cores + seletor livre ao criar/editar matéria.
 - Backend FastAPI + SQLite (`app/main.py`), dados em `data/` (banco + imagens). Um banco só para todas as contas (`user_id` em cada linha).
 - **Modo teste:** sem tela de login, tudo usa uma conta local. O login continua no código, desligado. Quando ligar (`LEMBRA_AUTH=1`), a **primeira conta criada herda** os dados do modo teste.

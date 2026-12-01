@@ -71,6 +71,19 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-off
 .crow .m{font-size:.8rem;color:var(--mut);margin-top:2px}
 .crow img{width:44px;height:44px;object-fit:cover;border-radius:8px}
 .badge{font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--accbg);color:var(--acc)}
+.fc{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:3px;align-items:end;margin-top:8px}
+.fc button{border:0;background:transparent;padding:4px 0 2px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;font:inherit;color:var(--ink);gap:3px;border-radius:8px;min-width:0}
+.fc .cn{font-size:.68rem;font-weight:700}
+.fc .bar{width:100%;max-width:24px;border-radius:6px 6px 3px 3px;background:var(--acc);opacity:.85;min-height:3px}
+.fc .bar.zero{background:var(--line);opacity:1}
+.fc .dl{font-size:.6rem;color:var(--mut);line-height:1.15;text-align:center}
+.fc button.on{background:var(--accbg)}
+.fc button.on .bar{opacity:1}
+.fc button.today .dl{color:var(--acc);font-weight:700}
+.panel{background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:14px;margin-top:16px}
+.panel .sum{font-size:.92rem;color:var(--mut)}
+.panel .sum b{color:var(--ink)}
+.linkbtn{border:0;background:none;color:var(--acc);font:inherit;font-weight:600;cursor:pointer;padding:6px 0}
 /* modal */
 .ovl{position:fixed;inset:0;z-index:50;background:rgba(10,12,20,.55);display:flex;align-items:flex-end;justify-content:center;padding:0}
 @media(min-width:640px){.ovl{align-items:center;padding:20px}}
@@ -390,6 +403,7 @@ function viewHome(){
     <section class="hero">
       <div class="stats"><div class="stat"><b class="r">${all.rev.length}</b><span>para revisar</span></div><div class="stat"><b class="n">${all.news.length}</b><span>novos hoje</span></div><div class="stat"><b>${today}</b><span>feitos hoje</span></div></div>
       ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled style="opacity:.6">${S.cards.length?'Tudo em dia por hoje ✓':'Crie seu primeiro card para começar'}</button>`}
+      ${S.cards.length?`<a class="btn" href="#/revisoes" style="width:100%;margin-top:8px">Ver agenda de revisões</a>`:''}
     </section>
     <h2>Matérias</h2>
     ${list.length?`<div class="grid">${list.map(s=>{
@@ -414,10 +428,81 @@ function viewSubject(id){
     <div style="margin-top:16px"><button class="btn primary" data-a="new-deck">＋ Novo baralho</button></div>
   </main>`;
 }
+// ---------- agenda de revisões ----------
+const WD=['dom','seg','ter','qua','qui','sex','sáb'];
+const dayIdx=t=>Math.round((startOfDay(t)-startOfDay())/DAY); // 0 = hoje, 1 = amanhã...
+const pad2=n=>String(n).padStart(2,'0');
+const shortDate=t=>{const w=new Date(t);return WD[w.getDay()]+' '+pad2(w.getDate())+'/'+pad2(w.getMonth()+1);};
+// em qual "dia" da previsão o card cai (0 = hoje, já incluindo os atrasados)
+function bucket(c,now){
+  if(c.state==='new')return 0; // card novo liberado para hoje
+  if(c.state==='learning')return c.due<=endOfDay(now)?0:Math.max(0,dayIdx(c.due));
+  return Math.max(0,dayIdx(c.due));
+}
+function dueInfo(c,now=Date.now()){
+  if(c.state==='new')return{label:'hoje',sub:'novo',late:false};
+  if(c.state==='learning')return{label:c.due<=now?'agora':'em '+fmtIvl(c.due-now),sub:'em aprendizado',late:false};
+  const d=dayIdx(c.due),sub=shortDate(c.due);
+  if(d<0)return{label:'atrasado '+(-d)+(d===-1?' dia':' dias'),sub,late:true};
+  if(d===0)return{label:'hoje',sub,late:false};
+  if(d===1)return{label:'amanhã',sub,late:false};
+  if(d<30)return{label:'em '+d+' dias',sub,late:false};
+  return{label:'em '+fmtIvl(startOfDay(c.due)-startOfDay(now)),sub,late:false};
+}
+const memPct=(c,now=Date.now())=>Math.round(retr((now-c.last)/DAY,c.s)*100);
 function stateBadge(c){
   if(c.state==='new')return '<span class="badge">novo</span>';
-  const r=Math.round(retr((Date.now()-c.last)/DAY,c.s)*100);
-  return `<span class="badge">${c.state==='learning'?'aprendendo':'lembrança ~'+r+'%'}</span>`;
+  const i=dueInfo(c);
+  if(c.state==='learning')return `<div style="text-align:right"><span class="badge">aprendendo</span><div class="m">${esc(i.label)}</div></div>`;
+  return `<div style="text-align:right"><span class="badge"${i.late?' style="color:var(--bad)"':''}>${esc(i.late?i.label:'volta '+i.label)}</span><div class="m">lembrança ~${memPct(c)}%</div></div>`;
+}
+let agenda={day:null,subject:'',limit:100};
+function dayTitle(i){
+  if(i===0)return 'Hoje (inclui atrasados)';
+  if(i===1)return 'Amanhã';
+  if(i>=14)return 'Daqui a 14 dias ou mais';
+  const t=new Date(Date.now()+i*DAY).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
+  return t.charAt(0).toUpperCase()+t.slice(1);
+}
+function viewAgenda(){
+  const now=Date.now(),head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">←</a><h1>Revisões</h1></header>`;
+  let base=S.cards;
+  if(agenda.subject){const ids=new Set(S.decks.filter(d=>d.subjectId===agenda.subject).map(d=>d.id));base=base.filter(c=>ids.has(c.deckId));}
+  const studied=base.filter(c=>c.state==='learning'||c.state==='review');
+  const newToday=queues(base,now).news;                       // novos liberados para hoje (respeita o limite diário)
+  const waiting=base.filter(c=>c.state==='new').length-newToday.length; // novos acima do limite de hoje
+  if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div class="empty" style="margin-top:18px"><b>Nada para estudar ainda</b>Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.</div></main>`;
+  const cards=studied.concat(newToday);
+  const counts=Array(14).fill(0);let later=0;
+  for(const c of cards){const b=bucket(c,now);if(b<14)counts[b]++;else later++;}
+  const max=Math.max(1,...counts);
+  let list=cards.slice().sort((a,b)=>bucket(a,now)-bucket(b,now)||(a.state==='new')-(b.state==='new')||a.due-b.due||a.created-b.created);
+  if(agenda.day!==null)list=list.filter(c=>{const b=bucket(c,now);return agenda.day>=14?b>=14:b===agenda.day;});
+  const decks=new Map(S.decks.map(d=>[d.id,d]));
+  const bars=counts.map((n,i)=>{
+    const t=new Date(now+i*DAY);
+    return `<button data-a="agenda-day" data-d="${i}" class="${agenda.day===i?'on':''}${i===0?' today':''}" aria-label="${esc(dayTitle(i))}: ${n} cards"><span class="cn">${n||''}</span><span class="bar${n?'':' zero'}" style="height:${n?Math.max(6,Math.round(n/max*84)):3}px"></span><span class="dl">${i===0?'hoje':WD[t.getDay()]}<br>${t.getDate()}</span></button>`;
+  }).join('');
+  const subjects=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+  const rows=list.slice(0,agenda.limit).map(c=>{
+    const d=decks.get(c.deckId),s=d?subjectOf(d.subjectId):null,i=dueInfo(c,now);
+    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><span style="width:6px;align-self:stretch;border-radius:4px;background:${esc(s?s.color:'#999')}"></span><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc(s?s.name:'')} › ${esc(d?d.name:'')}</div></div><div style="text-align:right;flex:none"><div style="font-weight:700${i.late?';color:var(--bad)':''}">${esc(i.label)}</div><div class="m">${esc(i.sub)}${c.state==='review'?' · lembrança ~'+memPct(c,now)+'%':''}</div></div></div>`;
+  }).join('');
+  return `${head}<main class="wrap">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between;gap:10px">
+        <div class="sum"><b>${counts[0]}</b> para hoje${newToday.length?` (<b>${newToday.length}</b> ${newToday.length===1?'novo':'novos'})`:''} · <b>${studied.length}</b> em estudo</div>
+        <select id="ag-subj" style="width:auto;max-width:55%" aria-label="Filtrar por matéria"><option value="">Todas as matérias</option>${subjects.map(s=>`<option value="${esc(s.id)}"${s.id===agenda.subject?' selected':''}>${esc(s.name)}</option>`).join('')}</select>
+      </div>
+      <h2 style="margin:16px 0 0">Próximos 14 dias</h2>
+      <div class="fc">${bars}</div>
+      ${waiting>0?`<p class="hint" style="margin:6px 0 0">+${waiting} ${waiting===1?'card novo esperando':'cards novos esperando'}: o limite é ${S.settings.newPerDay} por dia em cada baralho (muda em Configurações).</p>`:''}
+      ${later?`<button class="linkbtn" data-a="agenda-day" data-d="14">${agenda.day===14?'✓ ':''}Mais ${later} ${later===1?'card':'cards'} daqui a 14 dias ou mais</button>`:''}
+    </div>
+    <h2>${agenda.day===null?'Todos, do mais próximo ao mais distante':esc(dayTitle(agenda.day))}${agenda.day!==null?` <button class="linkbtn" data-a="agenda-day" data-d="${agenda.day}" style="font-size:.8rem;text-transform:none;letter-spacing:0">limpar</button>`:''}</h2>
+    ${list.length?`<div class="grid">${rows}</div>`:'<div class="empty"><b>Nada neste dia</b>Toque em outra barra ou em “limpar”.</div>'}
+    ${list.length>agenda.limit?`<div style="margin-top:14px;text-align:center"><button class="btn" data-a="agenda-more">Mostrar mais (${list.length-agenda.limit})</button></div>`:''}
+  </main>`;
 }
 function cardRows(deckId,term=''){
   const t=term.trim().toLowerCase();
@@ -479,6 +564,7 @@ function render(){
   if(h[0]==='study')html=viewStudy(h);
   else if(h[0]==='m')html=viewSubject(h[1]);
   else if(h[0]==='d')html=viewDeck(h[1]);
+  else if(h[0]==='revisoes')html=viewAgenda();
   else html=viewHome();
   if(html===null){location.hash='#/';return;}
   app.innerHTML=html;
@@ -534,11 +620,16 @@ app.addEventListener('click',async e=>{
         if(r){Object.assign(d,await api('PUT','/api/decks/'+d.id,{name:r.name}));render();}break;}
       case 'new-card':openCardEditor(h[1],null);break;
       case 'edit-card':{const c=S.cards.find(x=>x.id===a.dataset.id);if(c)openCardEditor(c.deckId,c);break;}
+      case 'agenda-day':{const d=+a.dataset.d;agenda.day=agenda.day===d?null:d;agenda.limit=100;render();break;}
+      case 'agenda-more':agenda.limit+=100;render();break;
     }
     return;
   }
   const link=e.target.closest('[data-href]');
   if(link)location.hash=link.dataset.href;
+});
+app.addEventListener('change',e=>{
+  if(e.target.id==='ag-subj'){agenda.subject=e.target.value;agenda.day=null;agenda.limit=100;render();}
 });
 app.addEventListener('input',e=>{
   if(e.target.id==='q'){const h=curHash();$('#cards').innerHTML=cardRows(h[1],e.target.value);}
