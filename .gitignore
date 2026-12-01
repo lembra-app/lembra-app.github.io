@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 .env
 backups/
+
+# referências e capturas do design (ficam só no Mac)
+design/

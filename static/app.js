@@ -1,5 +1,30 @@
 (()=>{'use strict';
 
+// ---------- ícones ----------
+// Todos os ícones da interface ficam aqui. Desenhos do Lucide (https://lucide.dev),
+// licença ISC: Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of
+// Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+const ICONS={
+  settings:'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  next:'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  close:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  edit:'<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  image:'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  sparkles:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+  heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+};
+const ic=(n,cls='')=>`<svg class="ico${cls?' '+cls:''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[n]}</svg>`;
+const emptyBox=(icon,title,text)=>`<div class="empty"><span class="em-ico">${ic(icon)}</span><b>${title}</b>${text}</div>`;
+const motionOK=()=>!window.matchMedia||!matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
 // O agendamento (FSRS) roda no servidor. Aqui só a curva, para mostrar a % de lembrança.
 const DAY=864e5, MIN=6e4;
 const DECAY=-0.5, FACTOR=19/81;
@@ -91,7 +116,7 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,onDelete}){ret
   let col=color;
   const o=openModal(`<h3>${esc(title)}</h3>
     <div class="field"><label class="lb">Nome</label><input type="text" id="nm" maxlength="60"></div>
-    ${withColor?`<div class="field"><label class="lb">Cor</label><div class="swatches">${COLORS.map(c=>`<div class="sw${c===col?' on':''}" style="--c:${c}" data-c="${c}"></div>`).join('')}<label class="sw sw-custom${COLORS.includes(col)?'':' on'}" title="Escolher outra cor"${COLORS.includes(col)?'':` style="background:${esc(col)}"`}><input type="color" data-custom value="${esc(col)}" aria-label="Escolher outra cor"></label></div></div>`:''}
+    ${withColor?`<div class="field"><label class="lb">Cor</label><div class="swatches">${COLORS.map(c=>`<div class="sw${c===col?' on':''}" style="--c:${c}" data-c="${c}" role="button" aria-label="Cor ${c}">${ic('check')}</div>`).join('')}<label class="sw sw-custom${COLORS.includes(col)?'':' on'}" title="Escolher outra cor" style="--c:${esc(col)}">${ic('check')}<input type="color" data-custom value="${esc(col)}" aria-label="Escolher outra cor"></label></div></div>`:''}
     <p class="err"></p>
     <div class="row end">${onDelete?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   const inp=$('#nm',o);inp.value=name;setTimeout(()=>inp.focus(),30);
@@ -102,7 +127,7 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,onDelete}){ret
     const ci=e.target.closest('[data-custom]');if(!ci)return;
     col=ci.value;const lab=ci.parentElement;
     o.querySelectorAll('.sw').forEach(x=>x.classList.toggle('on',x===lab));
-    lab.style.background=col;
+    lab.style.setProperty('--c',col);
   });
   o.addEventListener('click',e=>{
     const sw=e.target.closest('[data-c]');
@@ -163,21 +188,21 @@ function openCardEditor(deckId,card){
     const ds=S.decks.filter(d=>d.subjectId===s.id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     return ds.length?`<optgroup label="${esc(s.name)}">${ds.map(d=>`<option value="${esc(d.id)}"${d.id===card.deckId?' selected':''}>${esc(d.name)}</option>`).join('')}</optgroup>`:'';
   }).join('')}</select></div>`;
-  const field=(k,label,ph)=>`<div class="field"><label class="lb">${label}</label>
-    <textarea rows="3" data-t="${k}" placeholder="${ph}"></textarea>
-    <div class="thumbs" data-th="${k}"></div>
-    <label class="btn small">＋ Imagem<input type="file" accept="image/*" multiple data-f="${k}"></label></div>`;
-  const o=openModal(`<h3>${isNew?'Novo card':'Editar card'}</h3>
-    ${field('front','Frente (pergunta)','O que você quer lembrar?')}
-    ${field('back','Verso (resposta)','A resposta')}
+  const field=(k,label,ph)=>`<div class="field"><div class="lbrow"><label class="lb" for="ta-${k}">${label}</label>
+    <label class="btn small soft">${ic('image')}Adicionar imagem<input type="file" accept="image/*" multiple data-f="${k}"></label></div>
+    <textarea rows="3" id="ta-${k}" data-t="${k}" placeholder="${ph}"></textarea>
+    <div class="thumbs" data-th="${k}"></div></div>`;
+  const o=openModal(`<div class="editor"><h3>${isNew?'Novo card':'Editar card'}</h3>
+    ${field('front','Frente','O que você quer lembrar?')}
+    ${field('back','Verso','A resposta')}
     <p class="hint">No computador, dá pra colar um print (Ctrl+V) direto aqui.</p>
     ${deckPicker}
     ${card&&card.state==='review'?curveBlock(card):''}
     <p class="err"></p>
-    <div class="row end">${!isNew?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="cancel">Cancelar</button>${isNew?'<button class="btn" data-x="more">Salvar e novo</button>':''}<button class="btn primary" data-x="save">Salvar</button></div>`,{wide:true});
+    <div class="row end">${!isNew?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="cancel">Cancelar</button>${isNew?'<button class="btn" data-x="more">Salvar e novo</button>':''}<button class="btn primary" data-x="save">Salvar</button></div></div>`,{wide:true});
   const ta=k=>$(`[data-t=${k}]`,o);
   ta('front').value=m.front.t;ta('back').value=m.back.t;
-  const draw=k=>{$(`[data-th=${k}]`,o).innerHTML=m[k].imgs.map((u,i)=>`<div class="th"><img src="${esc(u)}" alt=""><button type="button" data-rm="${k}:${i}" aria-label="Remover imagem">×</button></div>`).join('')};
+  const draw=k=>{$(`[data-th=${k}]`,o).innerHTML=m[k].imgs.map((u,i)=>`<div class="th"><img src="${esc(u)}" alt=""><button type="button" data-rm="${k}:${i}" aria-label="Remover imagem">${ic('close')}</button></div>`).join('')};
   draw('front');draw('back');
   // uploads em andamento: "Salvar" espera todos terminarem, senão o card sairia sem a imagem
   const pending=new Set();
@@ -278,34 +303,35 @@ function viewHome(){
   const all=queues(S.cards),sod=startOfDay();
   const today=S.revlog.filter(r=>r.ts>=sod).length;
   const list=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
-  return `<header class="top"><div class="brand">Lembra<i>.</i></div><button class="icon" data-a="settings" aria-label="Configurações">⚙</button></header>
+  return `<header class="top"><div class="brand">Lembra<i>.</i></div><button class="icon" data-a="settings" aria-label="Configurações">${ic('settings')}</button></header>
   <main class="wrap">
     <section class="hero">
-      <div class="stats"><div class="stat"><b class="r">${all.rev.length}</b><span>para revisar</span></div><div class="stat"><b class="n">${all.news.length}</b><span>novos hoje</span></div><div class="stat"><b>${today}</b><span>feitos hoje</span></div></div>
-      ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled style="opacity:.6">${S.cards.length?'Tudo em dia por hoje ✓':'Crie seu primeiro card para começar'}</button>`}
-      ${S.cards.length?`<a class="btn" href="#/revisoes" style="width:100%;margin-top:8px">Ver agenda de revisões</a>`:''}
+      <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos hoje</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
+      ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled>${S.cards.length?`${ic('check')}Tudo em dia por hoje`:'Crie seu primeiro card para começar'}</button>`}
+      ${S.cards.length?`<a class="btn soft" href="#/revisoes" style="width:100%">${ic('calendar')}Ver agenda de revisões</a>`:''}
     </section>
     <h2>Matérias</h2>
-    ${list.length?`<div class="grid">${list.map(s=>{
+    ${list.length?`<div class="grid two">${list.map(s=>{
       const decks=S.decks.filter(d=>d.subjectId===s.id),q=queues(scopeCards({t:'m',id:s.id})),n=scopeCards({t:'m',id:s.id}).length;
-      return `<div class="item" style="--c:${esc(s.color)}" data-href="#/m/${s.id}"><span class="bar"></span><div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div></div><div style="text-align:right">${counts(q)}</div></div>`}).join('')}</div>`
-    :`<div class="empty"><b>Nenhuma matéria ainda</b>Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.</div>`}
-    <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">＋ Nova matéria</button></div>
+      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${s.id}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span><div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
+    :emptyBox('book','Nenhuma matéria ainda','Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.')}
+    <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button></div>
   </main>`;
 }
 function viewSubject(id){
   const s=subjectOf(id);if(!s)return null;
   const decks=S.decks.filter(d=>d.subjectId===id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const q=queues(scopeCards({t:'m',id}));
-  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">←</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">✎</button></header>
+  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button></header>
   <main class="wrap">
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${id}">Estudar matéria</a>`:''}</div>
     <h2>Baralhos</h2>
     ${decks.length?`<div class="grid">${decks.map(d=>{
-      const cs=scopeCards({t:'d',id:d.id}),dq=queues(cs);
-      return `<div class="item" style="--c:${esc(s.color)}" data-href="#/d/${d.id}"><span class="bar"></span><div class="body"><div class="name">${esc(d.name)}</div><div class="sub">${cs.length} cards</div></div><div style="text-align:right">${counts(dq)}</div></div>`}).join('')}</div>`
-    :`<div class="empty"><b>Nenhum baralho nesta matéria</b>Crie baralhos para separar por assunto ou prova (ex.: Sistema nervoso).</div>`}
-    <div style="margin-top:16px"><button class="btn primary" data-a="new-deck">＋ Novo baralho</button></div>
+      const cs=scopeCards({t:'d',id:d.id}),dq=queues(cs),seen=cs.filter(c=>c.state!=='new').length;
+      const pct=cs.length?Math.round(seen/cs.length*100):0;
+      return `<div class="item deck" style="--c:${esc(s.color)}" data-href="#/d/${d.id}"><div class="deck-head"><div class="name">${esc(d.name)}</div><span class="frac" aria-label="${seen} de ${cs.length} cards já estudados">${seen}/${cs.length}</span></div><div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso"><span style="width:${pct}%"></span></div><div class="row" style="gap:12px;margin-top:8px">${counts(dq)}</div></div>`}).join('')}</div>`
+    :emptyBox('layers','Nenhum baralho nesta matéria','Crie baralhos para separar por assunto ou prova (ex.: Sistema nervoso).')}
+    <div style="margin-top:16px"><button class="btn primary" data-a="new-deck">${ic('plus')}Novo baralho</button></div>
   </main>`;
 }
 // ---------- agenda de revisões ----------
@@ -333,8 +359,8 @@ const memPct=(c,now=Date.now())=>Math.round(retr((now-c.last)/DAY,c.s)*100);
 function stateBadge(c){
   if(c.state==='new')return '<span class="badge">novo</span>';
   const i=dueInfo(c);
-  if(c.state==='learning')return `<div style="text-align:right"><span class="badge">aprendendo</span><div class="m">${esc(i.label)}</div></div>`;
-  return `<div style="text-align:right"><span class="badge"${i.late?' style="color:var(--bad)"':''}>${esc(i.late?i.label:'volta '+i.label)}</span><div class="m">lembrança ~${memPct(c)}%</div></div>`;
+  if(c.state==='learning')return `<div class="side-r"><span class="badge">aprendendo</span><div class="m">${esc(i.label)}</div></div>`;
+  return `<div class="side-r"><span class="badge"${i.late?' style="color:var(--bad);background:var(--g1bg)"':''}>${esc(i.late?i.label:'volta '+i.label)}</span><div class="m">lembrança ~${memPct(c)}%</div></div>`;
 }
 let agenda={day:null,subject:'',limit:100};
 function dayTitle(i){
@@ -345,13 +371,13 @@ function dayTitle(i){
   return t.charAt(0).toUpperCase()+t.slice(1);
 }
 function viewAgenda(){
-  const now=Date.now(),head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">←</a><h1>Revisões</h1></header>`;
+  const now=Date.now(),head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>Revisões</h1></header>`;
   let base=S.cards;
   if(agenda.subject){const ids=new Set(S.decks.filter(d=>d.subjectId===agenda.subject).map(d=>d.id));base=base.filter(c=>ids.has(c.deckId));}
   const studied=base.filter(c=>c.state==='learning'||c.state==='review');
   const newToday=queues(base,now).news;                       // novos liberados para hoje (respeita o limite diário)
   const waiting=base.filter(c=>c.state==='new').length-newToday.length; // novos acima do limite de hoje
-  if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div class="empty" style="margin-top:18px"><b>Nada para estudar ainda</b>Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.</div></main>`;
+  if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div style="margin-top:12px">${emptyBox('calendar','Nada para estudar ainda','Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.')}</div></main>`;
   const cards=studied.concat(newToday);
   const counts=Array(14).fill(0);let later=0;
   for(const c of cards){const b=bucket(c,now);if(b<14)counts[b]++;else later++;}
@@ -366,7 +392,7 @@ function viewAgenda(){
   const subjects=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const rows=list.slice(0,agenda.limit).map(c=>{
     const d=decks.get(c.deckId),s=d?subjectOf(d.subjectId):null,i=dueInfo(c,now);
-    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><span style="width:6px;align-self:stretch;border-radius:4px;background:${esc(s?s.color:'#999')}"></span><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc(s?s.name:'')} › ${esc(d?d.name:'')}</div></div><div style="text-align:right;flex:none"><div style="font-weight:700${i.late?';color:var(--bad)':''}">${esc(i.label)}</div><div class="m">${esc(i.sub)}${c.state==='review'?' · lembrança ~'+memPct(c,now)+'%':''}</div></div></div>`;
+    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><span class="dot" style="--c:${esc(s?s.color:'#999')}"></span><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc(s?s.name:'')} › ${esc(d?d.name:'')}</div></div><div class="side-r"><span class="badge"${i.late?' style="color:var(--bad);background:var(--g1bg)"':''}>${esc(i.label)}</span><div class="m">${esc(i.sub)}${c.state==='review'?' · lembrança ~'+memPct(c,now)+'%':''}</div></div></div>`;
   }).join('');
   return `${head}<main class="wrap">
     <div class="panel">
@@ -377,17 +403,17 @@ function viewAgenda(){
       <h2 style="margin:16px 0 0">Próximos 14 dias</h2>
       <div class="fc">${bars}</div>
       ${waiting>0?`<p class="hint" style="margin:6px 0 0">+${waiting} ${waiting===1?'card novo esperando':'cards novos esperando'}: o limite é ${S.settings.newPerDay} por dia em cada baralho (muda em Configurações).</p>`:''}
-      ${later?`<button class="linkbtn" data-a="agenda-day" data-d="14">${agenda.day===14?'✓ ':''}Mais ${later} ${later===1?'card':'cards'} daqui a 14 dias ou mais</button>`:''}
+      ${later?`<button class="linkbtn" data-a="agenda-day" data-d="14">${agenda.day===14?ic('check'):''}Mais ${later} ${later===1?'card':'cards'} daqui a 14 dias ou mais</button>`:''}
     </div>
-    <h2>${agenda.day===null?'Todos, do mais próximo ao mais distante':esc(dayTitle(agenda.day))}${agenda.day!==null?` <button class="linkbtn" data-a="agenda-day" data-d="${agenda.day}" style="font-size:.8rem;text-transform:none;letter-spacing:0">limpar</button>`:''}</h2>
-    ${list.length?`<div class="grid">${rows}</div>`:'<div class="empty"><b>Nada neste dia</b>Toque em outra barra ou em “limpar”.</div>'}
+    <h2>${agenda.day===null?'Todos, do mais próximo ao mais distante':esc(dayTitle(agenda.day))}${agenda.day!==null?` <button class="linkbtn" data-a="agenda-day" data-d="${agenda.day}">limpar</button>`:''}</h2>
+    ${list.length?`<div class="grid">${rows}</div>`:emptyBox('sparkles','Nada neste dia','Dia livre! Toque em outra barra ou em “limpar”.')}
     ${list.length>agenda.limit?`<div style="margin-top:14px;text-align:center"><button class="btn" data-a="agenda-more">Mostrar mais (${list.length-agenda.limit})</button></div>`:''}
   </main>`;
 }
 function cardRows(deckId,term=''){
   const t=term.trim().toLowerCase();
   const cs=S.cards.filter(c=>c.deckId===deckId&&(!t||(c.front.t+' '+c.back.t).toLowerCase().includes(t))).sort((a,b)=>b.created-a.created);
-  if(!cs.length)return `<div class="empty"><b>${t?'Nada encontrado':'Nenhum card ainda'}</b>${t?'Tente outra busca.':'Toque em “Novo card” para criar o primeiro.'}</div>`;
+  if(!cs.length)return t?emptyBox('search','Nada encontrado','Tente outra palavra.'):emptyBox('sparkles','Nenhum card ainda','Toque em “Novo card” para criar o primeiro.');
   return `<div class="grid">${cs.map(c=>{
     const img=[...(c.front.imgs||[]),...(c.back.imgs||[])].find(okImg);
     return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?`<img src="${esc(img)}" alt="">`:''}${stateBadge(c)}</div>`}).join('')}</div>`;
@@ -395,11 +421,11 @@ function cardRows(deckId,term=''){
 function viewDeck(id){
   const d=deckOf(id);if(!d)return null;
   const s=subjectOf(d.subjectId),q=queues(scopeCards({t:'d',id}));
-  return `<header class="top"><a class="icon" href="#/m/${d.subjectId}" aria-label="Voltar">←</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">✎</button></header>
+  return `<header class="top"><a class="icon" href="#/m/${d.subjectId}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button></header>
   <main class="wrap">
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${id}">Estudar</a>`:''}</div>
-    <div class="row" style="margin-top:14px"><button class="btn primary" data-a="new-card">＋ Novo card</button></div>
-    <div class="search"><input type="text" id="q" placeholder="Buscar nos cards…" aria-label="Buscar"></div>
+    <div class="row" style="margin-top:14px"><button class="btn primary" data-a="new-card">${ic('plus')}Novo card</button></div>
+    <div class="search">${ic('search')}<input type="text" id="q" placeholder="Buscar nos cards…" aria-label="Buscar"></div>
     <div id="cards" style="margin-top:12px">${cardRows(id)}</div>
   </main>`;
 }
@@ -412,15 +438,21 @@ function viewStudy(h){
   const now=Date.now(),q=queues(scopeCards(sc),now);
   let card=study.cardId&&S.cards.find(c=>c.id===study.cardId);
   if(!card){card=pickNext(q);study.cardId=card?card.id:null;study.showing=false;study.pv=null;}
-  const head=`<header class="top"><a class="icon" href="${back}" aria-label="Sair">✕</a><div class="counts"><div><b class="n">${q.news.length}</b>novos</div><div><b class="l">${q.learnNow.length+q.learnSoon.length}</b>aprender</div><div><b class="r">${q.rev.length}</b>revisar</div></div><span style="width:40px"></span></header>`;
+  // progresso da sessão: revisados agora / (revisados + o que ainda falta na fila)
+  const left=total(q),pct=study.done+left?Math.round(study.done/(study.done+left)*100):100;
+  const head=`<header class="top"><a class="icon" href="${back}" aria-label="Sair">${ic('close')}</a><div class="counts"><div><b class="n">${q.news.length}</b>novos</div><div><b class="l">${q.learnNow.length+q.learnSoon.length}</b>aprender</div><div><b class="r">${q.rev.length}</b>revisar</div></div><span style="width:44px"></span><div class="sprog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da sessão"><span style="width:${pct}%"></span></div></header>`;
   if(!card){
     const future=scopeCards(sc).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
-    return `<div class="study">${head}<main class="stage"><div class="done"><h2>Tudo em dia! 🎉</h2><p>${study.done?`Você revisou ${study.done} ${study.done===1?'card':'cards'} agora.`:'Não há nada para estudar neste momento.'}</p>${future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:''}<a class="btn primary" href="${back}" style="margin-top:12px">Voltar</a></div></main></div>`;
+    const next=future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:'';
+    return `<div class="study">${head}<main class="stage"><div class="done">${study.done
+      ?`<span class="done-ico">${ic('sparkles')}</span><h2>Sessão concluída</h2><p>Você revisou <b>${study.done}</b> ${study.done===1?'card':'cards'} agora. Muito bem!</p>`
+      :`<span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>`}${next}<a class="btn primary big" href="${back}">Voltar</a></div></main></div>`;
   }
   const pv=g=>study.pv&&study.pv[g]!=null?fmtIvl(study.pv[g]):'…';
-  return `<div class="study">${head}<main class="stage"><div class="flash"><div class="side">${sideHTML(card.front)}</div>${study.showing?`<hr><div class="side ans">${sideHTML(card.back)}</div>`:''}</div></main>
+  const flip=study.flip?' flip-in':'';study.flip=false;
+  return `<div class="study">${head}<main class="stage"><div class="flash${study.showing?' showing':''}${flip}"><div class="side">${sideHTML(card.front)}</div>${study.showing?`<hr><div class="side ans">${sideHTML(card.back)}</div>`:''}</div></main>
   <footer class="dock"><div class="in">${study.showing
-    ?`<div class="rates">${[[1,'Errei'],[2,'Difícil'],[3,'Bom'],[4,'Fácil']].map(([g,l])=>`<button class="rate r${g}" data-a="rate" data-g="${g}"><small>${pv(g)}</small>${l}</button>`).join('')}</div>`
+    ?`<div class="rates">${[[1,'Errei'],[2,'Difícil'],[3,'Bom'],[4,'Fácil']].map(([g,l])=>`<button class="rate r${g}" data-a="rate" data-g="${g}">${l}<small data-pv="${g}">${pv(g)}</small></button>`).join('')}</div>`
     :`<button class="btn primary big" data-a="show">Mostrar resposta</button>`}</div></footer></div>`;
 }
 
@@ -461,14 +493,27 @@ async function rate(g){
   }finally{study.busy=false;}
 }
 async function showAnswer(){
-  if(study.showing||!study.cardId||study.busy)return;
-  const id=study.cardId;
+  if(study.showing||!study.cardId||study.busy||study.flipping)return;
+  const id=study.cardId,key=study.key;
   // mostra a resposta na hora; os intervalos dos botões chegam logo depois (até lá, "…")
+  const pvReq=api('GET','/api/cards/'+id+'/preview').catch(()=>null);
+  // o card "vira": metade da animação aqui (some de lado), a outra metade ao desenhar o verso
+  const el=$('.flash');
+  if(el&&motionOK()){
+    study.flipping=true;el.classList.add('flip-out');
+    await wait(175);study.flipping=false;
+    if(study.cardId!==id||study.key!==key||location.hash!==key)return; // saiu da tela no meio
+    study.flip=true;
+  }
   study.showing=true;study.pv=null;render();
-  try{
-    const pv=await api('GET','/api/cards/'+id+'/preview');
-    if(study.cardId===id&&study.showing){study.pv=pv;render();}
-  }catch(e){/* sem prévia, os botões continuam funcionando */}
+  const pv=await pvReq; // sem prévia, os botões continuam funcionando
+  if(pv&&study.cardId===id&&study.showing){
+    study.pv=pv;
+    // atualiza só os intervalos, sem redesenhar (não corta a animação)
+    const btns=document.querySelectorAll('[data-pv]');
+    if(btns.length)btns.forEach(b=>{const g=b.dataset.pv;if(pv[g]!=null)b.textContent=fmtIvl(pv[g]);});
+    else render();
+  }
 }
 
 // ---------- eventos ----------
