@@ -7,12 +7,42 @@
 ```bash
 cd ~/app-lisi
 bash dev.sh          # http://localhost:8000 (só neste Mac) — recarrega sozinho ao salvar arquivos
-bash dev.sh --lan    # também na sua rede, para testar no iPhone (login desligado = rede de confiança!)
-bash backup.sh       # copia banco + imagens para backups/ (guarda os 14 mais recentes)
+bash dev.sh --lan    # também na sua rede, para abrir no iPad/iPhone
+pytest               # testes do backend Python (guardado para sync futura)
+npm install && npm test   # testes em JS (FSRS e "servidor local"); precisa do Node 20+
 ```
+
+O `dev.sh` só serve os arquivos da tela; **os dados não passam mais pelo servidor**. O `backup.sh`
+copia o banco do servidor, que a tela não usa mais (o backup dos dados do aparelho é o passo 2).
 
 Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O projeto está no git
 (`git log` mostra o histórico; `git diff` mostra o que mudou desde o último commit).
+
+## Arquitetura (desde 01/12/2026): o app roda 100% no navegador
+
+O app roda inteiro no aparelho da Lisi (iPad, às vezes iPhone), **sem servidor**: os dados ficam no
+navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (próximos: PWA/offline/backup e publicação em
+hospedagem estática gratuita).
+
+- A tela não foi reescrita: o `api(method, path, body)` do `app.js` chama `static/local-api.js`, que
+  responde às **mesmas rotas `/api/...` e com os mesmos JSONs** do `app/main.py` (mesmas validações e
+  mensagens, Modo prova, prévia, resposta, mover/excluir em cascata, limpeza de imagens órfãs).
+  Cada operação roda numa transação só do IndexedDB (grava tudo ou nada).
+- `static/scheduler.js` é o porte **exato** do `app/scheduler.py`: mudou um, mude o outro e rode os
+  testes dos dois lados.
+- `static/store.js` abre o banco com versão; para mudar a estrutura, acrescente uma função em `UPGRADES`
+  (como as `MIGRATIONS` do Python). Stores: subjects, decks, cards, revlog, images (Blob), settings, meta.
+- Imagens: a tela redimensiona para no máximo 1600px (JPEG ~0.85; PNG com transparência continua PNG) e
+  grava o **Blob** no IndexedDB. Os cards guardam `/media/<id>` (o mesmo formato do servidor, bom para a
+  sync futura); a tela troca por `URL.createObjectURL` com cache e revoga quando a imagem é apagada.
+- Sem login: usuário local único. "Hoje", fim do dia e data da prova pelo fuso do aparelho.
+- Na primeira gravação o app pede armazenamento persistente (`navigator.storage.persist()`), sem
+  bloquear se o navegador negar.
+- O `index.html` tem um *import map* dos módulos; o servidor de desenvolvimento põe `?v=` neles.
+- **Atenção:** cada aparelho (e cada navegador) tem os **seus próprios dados** até existir backup/sync.
+  O que a Lisi criar no iPad não aparece no iPhone. Limpar os dados do site no Safari apaga tudo.
+- O backend Python (`app/`) fica no repositório, sem uso pela tela, para uma sincronização futura.
+  Os dados que estavam no banco do servidor não foram copiados para o navegador (ele estava vazio).
 
 ## O que está pronto e testado
 
@@ -48,7 +78,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- 42 testes automáticos (`pytest`) passando.
+- 43 testes Python (`pytest`) passando. 18 testes em JS (`npm test`): passaram no Chrome (com IndexedDB real); ainda não rodaram no Node, que não está instalado neste Mac.
 
 ## Identidade visual
 
@@ -97,22 +127,26 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Testar com a Lisi, principalmente imagens nos cards (o upload pelo navegador real só foi testado no servidor, não na tela).
-2. Testar no iPhone (`bash dev.sh --lan`, depois `http://<IP-do-Mac>:8000`).
-3. Decidir quando reativar o login e, se for publicar, colocar atrás de HTTPS (`LEMBRA_COOKIE_SECURE=1`) e agendar o `backup.sh`.
-4. Dividir `app/main.py` (routers) quando for crescer.
+1. Passo 2: PWA (instalar na tela de início), funcionar offline e **backup/exportação** dos dados do aparelho.
+2. Passo 3: publicar numa hospedagem estática gratuita (HTTPS).
+3. Testar com a Lisi no iPad e no iPhone (`bash dev.sh --lan`, depois `http://<IP-do-Mac>:8000`).
+4. Mais tarde: sincronização entre aparelhos usando o backend Python guardado.
 5. Salvar o roteiro de teste ponta a ponta da tela (Playwright) em `tests/`.
 6. Ideias em aberto: cards de lacuna (cloze), estatísticas, importar CSV/Anki, IA para gerar cards, modo offline, fuzz nos intervalos.
 
 ## Mapa do código
 
-- `app/main.py` — API, login (desligado no modo teste), imagens, recarga automática
-- `app/scheduler.py` — FSRS-4.5
+- `static/local-api.js` — o "servidor local": as rotas `/api/...` com as regras do `app/main.py`
+- `static/store.js` — IndexedDB (banco `lembra`, versões em `UPGRADES`, transações)
+- `static/scheduler.js` — FSRS-4.5 em JS (porte exato do Python)
+- `tests/js/` — testes em JS (`npm test`, com `fake-indexeddb`); `package.json` só para eles
+- `app/main.py` — backend Python (guardado para sync futura; hoje só serve os arquivos da tela no `dev.sh`)
+- `app/scheduler.py` — FSRS-4.5 (Python)
 - `app/db.py` — esquema SQLite e migrações
 - `static/index.html` — estrutura da página (head, manifest, ícone); carrega o CSS e o JS com `?v=` para não pegar cache velho
 - `static/style.css` — todo o visual (paleta, fontes, tema claro/escuro, layout, animações)
 - `static/fonts/` — Fredoka e Nunito (woff2) + licenças OFL
-- `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, chamadas à API)
-- `tests/test_app.py` — testes
+- `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, imagens locais)
+- `tests/test_app.py` — testes do backend Python (`pytest`)
 - `prototype/index.html` — versão antiga, só no navegador
 - `dev.sh` — servidor de desenvolvimento · `backup.sh` — backup dos dados

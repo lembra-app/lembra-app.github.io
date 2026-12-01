@@ -53,20 +53,40 @@ function fmtIvl(ms){
 }
 
 // ---------- API ----------
+// Não há servidor: as mesmas rotas /api/... são atendidas por static/local-api.js, com os dados no
+// IndexedDB deste aparelho. O resto da tela continua falando "com a API" como antes.
 const S={subjects:[],decks:[],cards:[],revlog:[],settings:{newPerDay:20,retention:0.9},user:null,auth:false};
-let ready=false,authMode='login';
+let ready=false;
+const local=import('/local-api.js');
+local.then(L=>L.onImagesDeleted(forgetMedia),()=>{});
 async function api(method,url,body){
-  const opt={method,credentials:'same-origin',headers:{}};
-  if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body);}
-  const r=await fetch(url,opt);
-  if(r.status===401&&!url.startsWith('/api/login')&&!url.startsWith('/api/register')){S.user=null;render();throw new Error('auth');}
-  if(!r.ok){let m='Erro '+r.status;try{const j=await r.json();if(typeof j.detail==='string')m=j.detail;}catch(e){}throw new Error(m);}
-  return r.status===204?null:r.json();
+  const L=await local;
+  const r=await L.handle(method,url,body);
+  if(r.status>=400)throw new Error(r.body&&typeof r.body.detail==='string'?r.body.detail:'Erro '+r.status);
+  return r.status===204?null:r.body;
 }
 async function loadState(){
   const st=await api('GET','/api/state');
-  S.user=st.email;S.auth=!!st.auth;S.subjects=st.subjects;S.decks=st.decks;S.cards=st.cards;S.revlog=st.revlog;S.settings=st.settings;
+  S.user=st.email;S.auth=false;S.subjects=st.subjects;S.decks=st.decks;S.cards=st.cards;S.revlog=st.revlog;S.settings=st.settings;
+  for(const c of S.cards)for(const u of [...c.front.imgs,...c.back.imgs])loadMedia(mediaId(u)); // já prepara as imagens
 }
+
+// ---------- imagens locais: Blob no IndexedDB -> URL do navegador (com cache) ----------
+const media=new Map(),mediaLoading=new Set();
+const mediaId=u=>String(u).split('/').pop();
+async function loadMedia(id){
+  if(media.has(id)||mediaLoading.has(id))return;
+  mediaLoading.add(id);
+  try{
+    const b=await (await local).getImageBlob(id);
+    if(b&&!media.has(id)){const url=URL.createObjectURL(b);media.set(id,url);
+      document.querySelectorAll(`img[data-media="${id}"]`).forEach(e=>{e.src=url;});}
+  }catch(e){console.error(e);}finally{mediaLoading.delete(id);}
+}
+function mediaSrc(u){const id=mediaId(u),url=media.get(id);if(!url)loadMedia(id);return url||'';}
+/** Libera a memória das imagens que foram apagadas. */
+function forgetMedia(ids){for(const id of ids){const u=media.get(id);if(u){URL.revokeObjectURL(u);media.delete(id);}}}
+const imgTag=(u,attrs='')=>`<img data-media="${esc(mediaId(u))}" src="${esc(mediaSrc(u))}" alt="" ${attrs}>`;
 window.addEventListener('unhandledrejection',e=>{e.preventDefault();if(e.reason&&e.reason.message!=='auth')toast(e.reason.message||'Algo deu errado');});
 
 // ---------- filas de estudo ----------
@@ -161,26 +181,33 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDe
     else o.close();
   });
 })}
-function resizeImage(file,max=1100,q=.82){return new Promise((res,rej)=>{
+// no máximo 1600px no lado maior; JPEG ~0.85 (PNG com transparência continua PNG)
+function resizeImage(file,max=1600,q=.85){return new Promise((res,rej)=>{
   const url=URL.createObjectURL(file),img=new Image();
   img.onload=()=>{
-    const k=Math.min(1,max/Math.max(img.width,img.height)),w=Math.round(img.width*k),h=Math.round(img.height*k);
+    const k=Math.min(1,max/Math.max(img.width,img.height)),w=Math.max(1,Math.round(img.width*k)),h=Math.max(1,Math.round(img.height*k));
     const cv=document.createElement('canvas');cv.width=w;cv.height=h;
-    const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,w,h);cx.drawImage(img,0,0,w,h);
-    URL.revokeObjectURL(url);cv.toBlob(b=>b?res(b):rej(new Error('imagem inválida')),'image/jpeg',q);
+    const cx=cv.getContext('2d');
+    let png=false;
+    if(file.type==='image/png'){
+      cx.drawImage(img,0,0,w,h);
+      const px=cx.getImageData(0,0,w,h).data;
+      for(let i=3;i<px.length;i+=4)if(px[i]<255){png=true;break;}
+    }
+    if(!png){cx.fillStyle='#fff';cx.fillRect(0,0,w,h);cx.drawImage(img,0,0,w,h);}
+    URL.revokeObjectURL(url);cv.toBlob(b=>b?res(b):rej(new Error('imagem inválida')),png?'image/png':'image/jpeg',q);
   };
   img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('imagem inválida'))};
   img.src=url;
 })}
 async function uploadImage(file){
   const blob=await resizeImage(file);
-  const r=await fetch('/api/images',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'image/jpeg'},body:blob});
-  if(r.status===401){S.user=null;render();throw new Error('auth');}
-  if(!r.ok){let m='Não consegui enviar a imagem.';try{m=(await r.json()).detail||m}catch(e){}throw new Error(m);}
-  return (await r.json()).url;
+  const {url}=await api('POST','/api/images',blob); // grava o Blob no IndexedDB
+  media.set(mediaId(url),URL.createObjectURL(blob));
+  return url;
 }
 const okImg=u=>typeof u==='string'&&/^\/media\/[0-9a-f-]{36}$/.test(u);
-const sideHTML=s=>`${s.t?`<div class="txt">${esc(s.t)}</div>`:''}${(s.imgs||[]).filter(okImg).map(u=>`<img class="cimg" src="${esc(u)}" alt="">`).join('')}`;
+const sideHTML=s=>`${s.t?`<div class="txt">${esc(s.t)}</div>`:''}${(s.imgs||[]).filter(okImg).map(u=>imgTag(u,'class="cimg"')).join('')}`;
 
 // curva do esquecimento de um card em revisão
 // retenção que vale para o card: 100% se a matéria está no Modo prova (igual à API)
@@ -227,7 +254,7 @@ function openCardEditor(deckId,card){
     <div class="row end">${!isNew?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="cancel">Cancelar</button>${isNew?'<button class="btn" data-x="more">Salvar e novo</button>':''}<button class="btn primary" data-x="save">Salvar</button></div></div>`,{wide:true});
   const ta=k=>$(`[data-t=${k}]`,o);
   ta('front').value=m.front.t;ta('back').value=m.back.t;
-  const draw=k=>{$(`[data-th=${k}]`,o).innerHTML=m[k].imgs.map((u,i)=>`<div class="th"><img src="${esc(u)}" alt=""><button type="button" data-rm="${k}:${i}" aria-label="Remover imagem">${ic('close')}</button></div>`).join('')};
+  const draw=k=>{$(`[data-th=${k}]`,o).innerHTML=m[k].imgs.map((u,i)=>`<div class="th">${imgTag(u)}<button type="button" data-rm="${k}:${i}" aria-label="Remover imagem">${ic('close')}</button></div>`).join('')};
   draw('front');draw('back');
   // uploads em andamento: "Salvar" espera todos terminarem, senão o card sairia sem a imagem
   const pending=new Set();
@@ -339,8 +366,7 @@ function openSettings(){
     <div class="field"><span class="lb" id="tema-lb">Tema</span>
       <div class="seg" role="radiogroup" aria-labelledby="tema-lb">${THEMES.map(([v,l])=>`<button type="button" role="radio" data-theme-opt="${v}" aria-checked="${getTheme()===v}">${l}</button>`).join('')}</div>
       <p class="hint">Automático segue o modo claro/escuro do aparelho. A escolha vale só neste aparelho e muda na hora.</p></div>
-    ${S.auth?`<div class="field"><label class="lb">Conta</label>
-      <div class="row"><span class="hint" style="flex:1;margin:0">${esc(S.user)}</span><button class="btn small" data-x="out">Sair</button></div></div>`:'<p class="hint">Modo teste: sem login, tudo fica em uma conta local.</p>'}
+    <p class="hint">Seus dados ficam só neste aparelho, neste navegador.</p>
     <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   o.addEventListener('click',async e=>{
     const tb=e.target.closest('[data-theme-opt]');
@@ -349,8 +375,6 @@ function openSettings(){
     if(b.dataset.x==='ok'){
       S.settings=await api('PUT','/api/settings',{newPerDay:Math.max(0,Math.min(MAX_NEW,parseInt($('#npd',o).value,10)||0)),retention:parseFloat($('#ret',o).value)||0.9});
       o.close();render();toast('Configurações salvas');
-    }else if(b.dataset.x==='out'){
-      await api('POST','/api/logout');o.close();authMode='login';S.user=null;S.subjects=[];S.decks=[];S.cards=[];S.revlog=[];location.hash='#/';render();
     }else o.close();
   });
 }
@@ -479,7 +503,7 @@ function cardRows(deckId,term=''){
   if(!cs.length)return t?emptyBox('search','Nada encontrado','Tente outra palavra.'):emptyBox('sparkles','Nenhum card ainda','Toque em “Novo card” para criar o primeiro.');
   return `<div class="grid">${cs.map(c=>{
     const img=[...(c.front.imgs||[]),...(c.back.imgs||[])].find(okImg);
-    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?`<img src="${esc(img)}" alt="">`:''}${stateBadge(c)}<button class="del" data-a="del-card" data-id="${c.id}" aria-label="Excluir card">${ic('trash')}</button></div>`}).join('')}</div>`;
+    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?imgTag(img):''}${stateBadge(c)}<button class="del" data-a="del-card" data-id="${c.id}" aria-label="Excluir card">${ic('trash')}</button></div>`}).join('')}</div>`;
 }
 function viewDeck(id){
   const d=deckOf(id);if(!d)return null;
@@ -519,21 +543,8 @@ function viewStudy(h){
     :`<button class="btn primary big" data-a="show">Mostrar resposta</button>`}</div></footer></div>`;
 }
 
-function viewAuth(){
-  const reg=authMode==='register';
-  return `<main class="wrap auth"><div class="brand" style="font-size:2rem;text-align:center;margin:60px 0 6px">Lembra<i>.</i></div>
-  <p class="hint" style="text-align:center;margin-bottom:22px">Flashcards com revisão espaçada</p>
-  <form class="hero" id="authform" autocomplete="on">
-    <div class="field"><label class="lb" for="em">E-mail</label><input type="text" id="em" name="email" inputmode="email" autocomplete="username" autocapitalize="off" required></div>
-    <div class="field"><label class="lb" for="pw">Senha${reg?' (mínimo 8 caracteres)':''}</label><input type="password" id="pw" name="password" autocomplete="${reg?'new-password':'current-password'}" required style="width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px"></div>
-    <p class="err" id="autherr"></p>
-    <button class="btn primary big" type="submit">${reg?'Criar conta':'Entrar'}</button>
-    <p class="hint" style="text-align:center;margin-top:14px"><a href="#" data-a="auth-toggle" style="color:var(--acc);font-weight:600">${reg?'Já tenho conta':'Criar uma conta'}</a></p>
-  </form></main>`;
-}
 function render(){
   if(!ready){app.innerHTML='';return;}
-  if(!S.user){app.innerHTML=viewAuth();return;}
   const h=location.hash.replace(/^#\/?/,'').split('/').filter(Boolean);
   let html=null;
   if(h[0]==='study')html=viewStudy(h);
@@ -590,7 +601,6 @@ app.addEventListener('click',async e=>{
     switch(a.dataset.a){
       case 'settings':openSettings();break;
       case 'show':await showAnswer();break;
-      case 'auth-toggle':authMode=authMode==='login'?'register':'login';render();break;
       case 'rate':rate(+a.dataset.g);break;
       case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
         if(r){const {pulledForward,...sub}=await api('POST','/api/subjects',r);S.subjects.push(sub);render();if(sub.examActive)toast('Modo prova ligado');}break;}
@@ -641,22 +651,11 @@ document.addEventListener('keydown',e=>{
 });
 window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});
 
-// ---------- login ----------
-app.addEventListener('submit',async e=>{
-  if(e.target.id!=='authform')return;
-  e.preventDefault();
-  const email=$('#em').value.trim(),password=$('#pw').value,err=$('#autherr');
-  err.textContent='';
-  try{
-    await api('POST',authMode==='register'?'/api/register':'/api/login',{email,password});
-    await loadState();authMode='login';location.hash='#/';render();
-  }catch(ex){err.textContent=ex.message||'Não deu certo.';}
-});
-
 // ---------- início ----------
 (async function init(){
   syncThemeColor();
-  try{await loadState();}catch(e){S.user=null;}
+  try{await loadState();}
+  catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
   ready=true;render();
 })();
 })();

@@ -9,3 +9,4 @@ backups/
 
 # referências e capturas do design (ficam só no Mac)
 design/
+node_modules/

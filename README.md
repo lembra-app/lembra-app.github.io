@@ -69,7 +69,7 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 42 testes
+pytest          # 43 testes
 ```
 
 ## Mapa do código

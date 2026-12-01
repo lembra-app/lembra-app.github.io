@@ -482,6 +482,19 @@ def test_index_loads_versioned_css_and_js(monkeypatch, dev):
         assert r.status_code == 200 and kind in r.headers["content-type"] and r.text.strip()
 
 
+def test_local_modules_are_versioned_in_the_import_map():
+    import json as _json
+    import re as _re
+    html = TestClient(app).get("/").text
+    m = _re.search(r'<script type="importmap">(.*?)</script>', html, _re.S)
+    imports = _json.loads(m.group(1))["imports"]
+    assert set(imports) == {"/local-api.js", "/store.js", "/scheduler.js"}
+    for key, val in imports.items():
+        assert _re.fullmatch(_re.escape(key) + r"\?v=\d+", val), val
+        assert TestClient(app).get(val).status_code == 200
+    assert html.index("importmap") < html.index("/app.js")
+
+
 def test_theme_choice_is_applied_before_the_css():
     html = TestClient(app).get("/").text
     assert "lembra-tema" in html and "dataset.theme" in html

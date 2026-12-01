@@ -637,8 +637,10 @@ def _with_asset_versions(html: str) -> str:
     """Põe ?v=<mtime> no CSS e no JS: mudou um arquivo de static/, o navegador (Safari do iPhone
     incluso) busca a versão nova em vez de misturar HTML novo com CSS/JS antigo do cache."""
     v = _static_mtime()
-    return (html.replace('href="/style.css"', f'href="/style.css?v={v}"')
+    html = (html.replace('href="/style.css"', f'href="/style.css?v={v}"')
                 .replace('src="/app.js"', f'src="/app.js?v={v}"'))
+    # import map: só os valores ganham ?v= (as chaves são os nomes que o app.js importa)
+    return re.sub(r'("/[\w.-]+\.js"\s*:\s*)"(/[\w.-]+\.js)"', rf'\1"\2?v={v}"', html)
 
 
 if DEV:
