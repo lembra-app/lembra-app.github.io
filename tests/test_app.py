@@ -307,6 +307,12 @@ def test_index_loads_versioned_css_and_js(monkeypatch, dev):
         assert r.status_code == 200 and kind in r.headers["content-type"] and r.text.strip()
 
 
+def test_theme_choice_is_applied_before_the_css():
+    html = TestClient(app).get("/").text
+    assert "lembra-tema" in html and "dataset.theme" in html
+    assert html.index("lembra-tema") < html.index("/style.css")  # sem piscar o tema errado
+
+
 def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
     (tmp_path / "index.html").write_text("a")

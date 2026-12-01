@@ -289,6 +289,19 @@ async function removeCard(card){
   toast('Card excluído');render();return true;
 }
 
+// ---------- tema (só neste aparelho) ----------
+// "auto" segue o sistema; "light"/"dark" forçam. O index.html aplica a escolha antes de desenhar.
+const THEMES=[['auto','Automático'],['light','Claro'],['dark','Escuro']];
+function getTheme(){try{const t=localStorage.getItem('lembra-tema');return t==='light'||t==='dark'?t:'auto';}catch(e){return 'auto';}}
+function syncThemeColor(){const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=getComputedStyle(document.body).backgroundColor;}
+function applyTheme(t){
+  const r=document.documentElement;
+  if(t==='light'||t==='dark')r.dataset.theme=t;else{delete r.dataset.theme;t='auto';}
+  try{t==='auto'?localStorage.removeItem('lembra-tema'):localStorage.setItem('lembra-tema',t);}catch(e){}
+  syncThemeColor();
+}
+if(window.matchMedia)matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',syncThemeColor);
+
 // ---------- configurações ----------
 const MAX_NEW=100000; // na prática, sem teto (o mesmo valor que a API aceita)
 function openSettings(){
@@ -299,10 +312,15 @@ function openSettings(){
     <div class="field"><label class="lb">Retenção desejada</label>
       <select id="ret">${[0.8,0.85,0.9,0.95,1].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
       <p class="hint">O app agenda a próxima revisão para quando sua chance de lembrar cair até esse valor, seguindo a curva do esquecimento. Mais alto = revisões mais frequentes. Em 100%, o card volta todo dia ou a cada poucos dias, sem esperar você começar a esquecer.</p></div>
+    <div class="field"><span class="lb" id="tema-lb">Tema</span>
+      <div class="seg" role="radiogroup" aria-labelledby="tema-lb">${THEMES.map(([v,l])=>`<button type="button" role="radio" data-theme-opt="${v}" aria-checked="${getTheme()===v}">${l}</button>`).join('')}</div>
+      <p class="hint">Automático segue o modo claro/escuro do aparelho. A escolha vale só neste aparelho e muda na hora.</p></div>
     ${S.auth?`<div class="field"><label class="lb">Conta</label>
       <div class="row"><span class="hint" style="flex:1;margin:0">${esc(S.user)}</span><button class="btn small" data-x="out">Sair</button></div></div>`:'<p class="hint">Modo teste: sem login, tudo fica em uma conta local.</p>'}
     <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   o.addEventListener('click',async e=>{
+    const tb=e.target.closest('[data-theme-opt]');
+    if(tb){applyTheme(tb.dataset.themeOpt);o.querySelectorAll('[data-theme-opt]').forEach(x=>x.setAttribute('aria-checked',String(x===tb)));return;}
     const b=e.target.closest('[data-x]');if(!b)return;
     if(b.dataset.x==='ok'){
       S.settings=await api('PUT','/api/settings',{newPerDay:Math.max(0,Math.min(MAX_NEW,parseInt($('#npd',o).value,10)||0)),retention:parseFloat($('#ret',o).value)||0.9});
@@ -610,6 +628,7 @@ app.addEventListener('submit',async e=>{
 
 // ---------- início ----------
 (async function init(){
+  syncThemeColor();
   try{await loadState();}catch(e){S.user=null;}
   ready=true;render();
 })();

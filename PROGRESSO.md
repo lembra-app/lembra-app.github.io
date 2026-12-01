@@ -19,7 +19,8 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 - Matéria (pasta com cor) → Baralho → Card (texto + até 6 imagens por lado). Dá para mover um card
   para outro baralho (editar card → campo "Baralho"); o histórico vai junto.
 - Revisão espaçada pela curva do esquecimento (FSRS-4.5, em `app/scheduler.py`): botões Errei / Difícil / Bom / Fácil com o intervalo previsto; retenção desejada nas Configurações (80% a 100%; em 100% os cards voltam todo dia ou a cada poucos dias). Cards novos por dia (em cada baralho) também nas Configurações, sem o teto antigo de 200: a pessoa escolhe o número. A resposta aparece na hora; os intervalos dos botões chegam logo depois.
-- Curva do esquecimento de cada card no editor; busca nos cards; atalhos (Espaço e 1–4); tema claro/escuro.
+- Curva do esquecimento de cada card no editor; busca nos cards; atalhos (Espaço e 1–4).
+- **Tema** nas Configurações: Automático (segue o aparelho), Claro ou Escuro. Fica salvo no navegador de cada aparelho (`localStorage`, chave `lembra-tema`) e é aplicado por um script curto no `<head>` do `index.html`, antes do CSS, para não piscar o tema errado.
 - Estudo: barra de progresso da sessão, card que vira ao mostrar a resposta e tela "Sessão concluída". Baralhos com barra de progresso (cards já estudados / total).
 - **Tela "Revisões"** (botão "Ver agenda de revisões" na tela inicial, rota `#/revisoes`): barras com os cards que vencem em cada um dos próximos 14 dias (toque numa barra para ver só aqueles), filtro por matéria e lista dos cards do mais próximo ao mais distante (os cards **novos liberados para hoje** entram em "hoje"; os que passam do limite diário aparecem só como aviso "esperando"), com "hoje / amanhã / em N dias", data e chance de lembrar. A lista de cards de cada baralho também mostra "volta em N dias".
 - Paleta de 24 cores + seletor livre ao criar/editar matéria.
@@ -29,7 +30,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 - Um card só aceita imagens enviadas pelo próprio usuário.
 - Recarga automática: `app/` reinicia o servidor, `static/` recarrega a página.
 - Excluir matéria, baralho ou card: lixeira no topo da tela da matéria e do baralho, lixeira em cada card da lista e "Excluir" nos editores; sempre pede confirmação.
-- 32 testes automáticos (`pytest`) passando.
+- 33 testes automáticos (`pytest`) passando.
 
 ## Identidade visual
 

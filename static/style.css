@@ -29,7 +29,12 @@
   --ovl:rgba(20,20,25,.45);
   --r-card:22px;
 }
-@media(prefers-color-scheme:dark){:root{
+/* Tema escuro: segue o sistema ("Automático") ou é forçado pela opção Tema das Configurações,
+   que grava data-theme="light"|"dark" no <html>. */
+:root{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#17161A;--card:#222126;--ink:#F6EDF2;--mut:#ABA6AE;--line:#2F2D33;
   --field:#29282D;--panel:#1D1C21;
   --acc:#F59AC0;--acc-text:#F59AC0;--acc-ink:#17161A;--accbg:#33262D;
@@ -41,6 +46,18 @@
   --shadow:none;--shadow-up:none;
   --ovl:rgba(0,0,0,.55);
 }}
+:root[data-theme=dark]{
+  --bg:#17161A;--card:#222126;--ink:#F6EDF2;--mut:#ABA6AE;--line:#2F2D33;
+  --field:#29282D;--panel:#1D1C21;
+  --acc:#F59AC0;--acc-text:#F59AC0;--acc-ink:#17161A;--accbg:#33262D;
+  --btn:#D9A3BA;--btn-h:#E3B3C7;
+  --bar:#B9819A;--bar-on:#F59AC0;
+  --rose:#2C2228;--rose-ink:#F59AC0;--lilac:#282436;--lilac-ink:#D9C8FF;--peach:#2E2722;--peach-ink:#FFCFA8;
+  --g1bg:#4A2629;--g1:#FFC9C6;--g2bg:#47331A;--g2:#FFD9A3;--g3bg:#1E3D2E;--g3:#B5EBCF;--g4bg:#233452;--g4:#C3D9FF;
+  --mbase:#222126;--mlo:8%;--mhi:18%;--mborder:35%;--mbbase:#4A4850;--deco:.14;
+  --shadow:none;--shadow-up:none;
+  --ovl:rgba(0,0,0,.55);
+}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{font:16px/1.5 var(--f-text);background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased}
@@ -250,3 +267,8 @@ h2 .linkbtn{font-family:var(--f-text);font-size:.82rem}
 .crow .del{flex:none;width:44px;height:44px;margin:-8px -10px -8px -4px;border:0;border-radius:99px;background:transparent;color:var(--mut);display:grid;place-items:center;cursor:pointer}
 .crow .del .ico{width:19px;height:19px}
 .crow .del:hover,.crow .del:focus-visible{background:var(--g1bg);color:var(--g1)}
+
+/* opção de tema (segmentado) */
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:4px}
+.seg button{min-height:40px;border:0;border-radius:99px;background:transparent;color:var(--ink);font:inherit;font-weight:700;font-size:.92rem;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--card);color:var(--acc-text);box-shadow:var(--shadow);outline:1px solid var(--line)}
