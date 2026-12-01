@@ -140,7 +140,7 @@ h2{font-size:1.15rem;color:var(--ink);font-weight:500;margin:28px 0 12px;display
 .bar2 > div:first-child{display:flex;gap:12px;flex-wrap:wrap}
 
 /* campos */
-input[type=text],input[type=number],input[type=password],select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:16px;padding:11px 14px;min-height:46px}
+input[type=text],input[type=number],input[type=password],input[type=date],select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:16px;padding:11px 14px;min-height:46px}
 textarea{resize:vertical;min-height:110px;line-height:1.45}
 input::placeholder,textarea::placeholder{color:var(--mut);opacity:1}
 input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:0;border-color:transparent}
@@ -272,3 +272,20 @@ h2 .linkbtn{font-family:var(--f-text);font-size:.82rem}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:4px}
 .seg button{min-height:40px;border:0;border-radius:99px;background:transparent;color:var(--ink);font:inherit;font-weight:700;font-size:.92rem;cursor:pointer}
 .seg button[aria-checked=true]{background:var(--card);color:var(--acc-text);box-shadow:var(--shadow);outline:1px solid var(--line)}
+
+/* modo prova */
+.exam-chip{display:inline-flex;align-items:center;gap:6px;background:var(--accbg);color:var(--acc-text);font-weight:700;font-size:.78rem;padding:5px 11px;border-radius:99px;white-space:nowrap}
+.exam-chip .ico{width:15px;height:15px}
+.item.subj .exam-chip{position:absolute;top:18px;right:16px;z-index:1}
+.exam-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.exam-row .hint{margin:0}
+.switch{position:relative;width:52px;height:32px;border-radius:99px;border:0;background:var(--line);cursor:pointer;flex:none;padding:0}
+.switch::before{content:"";position:absolute;inset:-6px}  /* área de toque de 44px */
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:99px;background:#fff;box-shadow:0 1px 3px rgba(20,20,30,.25)}
+.switch[aria-checked=true]{background:var(--bar-on)}
+.switch[aria-checked=true]::after{transform:translateX(20px)}
+.switch:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.note{display:flex;gap:10px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:4px}
+.note .ico{color:var(--g2);margin-top:2px}
+.note p{margin:0;font-size:.88rem;color:var(--ink);line-height:1.45}
+@media(prefers-reduced-motion:no-preference){.switch,.switch::after{transition:background-color .2s ease,transform .2s ease}}

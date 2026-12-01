@@ -96,9 +96,21 @@ def _m2_card_images(conn: sqlite3.Connection) -> None:
                          (r["id"], url.rsplit("/", 1)[-1]))
 
 
+def _m3_exam_mode(conn: sqlite3.Connection) -> None:
+    """v3: retenção geral fica entre 80% e 95% (o 100% virou o Modo prova, por matéria) e
+    as matérias ganham exam_mode (0/1) e exam_until ("AAAA-MM-DD" ou NULL)."""
+    conn.execute("UPDATE settings SET retention=0.95 WHERE retention>0.95")
+    conn.execute("UPDATE settings SET retention=0.8 WHERE retention<0.8")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(subjects)")}
+    if "exam_mode" not in cols:
+        conn.execute("ALTER TABLE subjects ADD COLUMN exam_mode INTEGER NOT NULL DEFAULT 0")
+    if "exam_until" not in cols:
+        conn.execute("ALTER TABLE subjects ADD COLUMN exam_until TEXT NULL")
+
+
 # MIGRATIONS[0] leva a versão 1 para a 2, MIGRATIONS[1] a 2 para a 3, e assim por diante.
 # Cada uma precisa poder rodar de novo sem estragar nada (IF NOT EXISTS, INSERT OR IGNORE...).
-MIGRATIONS = [_m2_card_images]
+MIGRATIONS = [_m2_card_images, _m3_exam_mode]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:

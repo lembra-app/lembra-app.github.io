@@ -18,6 +18,8 @@ const ICONS={
   calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   sparkles:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+  target:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
 };
@@ -113,16 +115,34 @@ function askConfirm(msg,ok='Excluir'){return new Promise(res=>{
   o.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b)return;if(b.dataset.x==='yes'){o.onClose=null;res(true);o.close();}else o.close();});
 })}
 function toast(msg){const t=document.createElement('div');t.className='toast';t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),1800)}
-function nameModal({title,name='',color=COLORS[0],withColor=false,onDelete}){return new Promise(res=>{
-  let col=color;
+// data local "AAAA-MM-DD" e "DD/MM"
+const isoDay=(t=Date.now())=>{const d=new Date(t);return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());};
+const ddmm=iso=>iso?iso.slice(8,10)+'/'+iso.slice(5,7):'';
+const examChip=s=>s&&s.examActive?`<span class="exam-chip">${ic('target')}Prova${s.examUntil?` · até ${ddmm(s.examUntil)}`:''}</span>`:'';
+const EXAM_NOTE='Todos os cards desta matéria vão voltar para revisão todo dia, mesmo os que você já sabe. Use perto da prova. Ao desligar, ou depois da data da prova, os intervalos normais voltam sozinhos.';
+function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDelete}){return new Promise(res=>{
+  let col=color,examOn=!!(exam&&exam.examMode);
   const o=openModal(`<h3>${esc(title)}</h3>
     <div class="field"><label class="lb">Nome</label><input type="text" id="nm" maxlength="60"></div>
     ${withColor?`<div class="field"><label class="lb">Cor</label><div class="swatches">${COLORS.map(c=>`<div class="sw${c===col?' on':''}" style="--c:${c}" data-c="${c}" role="button" aria-label="Cor ${c}">${ic('check')}</div>`).join('')}<label class="sw sw-custom${COLORS.includes(col)?'':' on'}" title="Escolher outra cor" style="--c:${esc(col)}">${ic('check')}<input type="color" data-custom value="${esc(col)}" aria-label="Escolher outra cor"></label></div></div>`:''}
+    ${exam?`<div class="field exam"><div class="lbrow"><span class="lb" id="ex-lb">Modo prova</span><button type="button" class="switch" role="switch" aria-checked="${examOn}" aria-labelledby="ex-lb" data-exam></button></div>
+      <div class="exam-on"${examOn?'':' hidden'}>
+        <div class="note">${ic('alert')}<p>${EXAM_NOTE}</p></div>
+        <label class="lb" for="ex-date" style="margin-top:14px">Data da prova (opcional)</label>
+        <input type="date" id="ex-date" min="${isoDay()}" value="${esc(exam.examUntil||'')}">
+      </div></div>`:''}
     <p class="err"></p>
     <div class="row end">${onDelete?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   const inp=$('#nm',o);inp.value=name;setTimeout(()=>inp.focus(),30);
   o.onClose=()=>res(null);
-  const submit=()=>{const v=inp.value.trim();if(!v){$('.err',o).textContent='Dê um nome.';return;}o.onClose=null;res({name:v,color:col});o.close();};
+  const submit=()=>{const v=inp.value.trim();if(!v){$('.err',o).textContent='Dê um nome.';return;}
+    const out={name:v,color:col};
+    if(exam){
+      const dt=$('#ex-date',o).value||null;
+      if(examOn&&dt&&dt<isoDay()){$('.err',o).textContent='A data da prova já passou.';return;}
+      out.examMode=examOn;out.examUntil=dt;
+    }
+    o.onClose=null;res(out);o.close();};
   inp.addEventListener('keydown',e=>{if(e.key==='Enter')submit()});
   o.addEventListener('input',e=>{
     const ci=e.target.closest('[data-custom]');if(!ci)return;
@@ -131,6 +151,8 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,onDelete}){ret
     lab.style.setProperty('--c',col);
   });
   o.addEventListener('click',e=>{
+    const sx=e.target.closest('[data-exam]');
+    if(sx){examOn=!examOn;sx.setAttribute('aria-checked',String(examOn));$('.exam-on',o).hidden=!examOn;return;}
     const sw=e.target.closest('[data-c]');
     if(sw){col=sw.dataset.c;o.querySelectorAll('.sw').forEach(x=>x.classList.toggle('on',x===sw));return;}
     const b=e.target.closest('[data-x]');if(!b)return;
@@ -161,8 +183,10 @@ const okImg=u=>typeof u==='string'&&/^\/media\/[0-9a-f-]{36}$/.test(u);
 const sideHTML=s=>`${s.t?`<div class="txt">${esc(s.t)}</div>`:''}${(s.imgs||[]).filter(okImg).map(u=>`<img class="cimg" src="${esc(u)}" alt="">`).join('')}`;
 
 // curva do esquecimento de um card em revisão
+// retenção que vale para o card: 100% se a matéria está no Modo prova (igual à API)
+function effRet(c){const d=deckOf(c.deckId),s=d&&subjectOf(d.subjectId);return s&&s.examActive?1:S.settings.retention;}
 function curveBlock(c){
-  const now=Date.now(),W_=300,H=96,P=8;
+  const now=Date.now(),W_=300,H=96,P=8,ret=effRet(c),exam=ret>=1;
   const dueD=(c.due-c.last)/DAY,t0=(now-c.last)/DAY;
   const T=Math.max(10,Math.ceil(Math.max(dueD,t0)*1.5));
   const X=t=>P+t/T*(W_-2*P),Y=r=>P+(1-r)*(H-2*P);
@@ -170,12 +194,12 @@ function curveBlock(c){
   const r0=retr(t0,c.s);
   return `<div class="field"><label class="lb">Curva do esquecimento deste card</label><div class="curve">
     <svg viewBox="0 0 ${W_} ${H}" role="img" aria-label="Curva do esquecimento">
-      <line x1="${P}" x2="${W_-P}" y1="${Y(S.settings.retention)}" y2="${Y(S.settings.retention)}" stroke="var(--mut)" stroke-dasharray="3 4" opacity=".6"/>
+      ${exam?'':`<line x1="${P}" x2="${W_-P}" y1="${Y(ret)}" y2="${Y(ret)}" stroke="var(--mut)" stroke-dasharray="3 4" opacity=".6"/>`}
       <path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2.5"/>
       <line x1="${X(dueD)}" x2="${X(dueD)}" y1="${P}" y2="${H-P}" stroke="var(--good)" stroke-dasharray="4 3"/>
       <circle cx="${X(Math.min(t0,T))}" cy="${Y(r0)}" r="5" fill="var(--bad)"/>
     </svg>
-    <div class="hint">Chance de lembrar hoje: <b>${Math.round(r0*100)}%</b>. A linha verde é a próxima revisão (a ${Math.round(S.settings.retention*100)}% de retenção).</div></div></div>`;
+    <div class="hint">Chance de lembrar hoje: <b>${Math.round(r0*100)}%</b>. ${exam?'<b>Modo prova: volta amanhã.</b>':`A linha verde é a próxima revisão (a ${Math.round(ret*100)}% de retenção).`}</div></div></div>`;
 }
 
 // ---------- editor de card ----------
@@ -310,8 +334,8 @@ function openSettings(){
     <div class="field"><label class="lb" for="npd">Cards novos por dia (em cada baralho)</label><input type="number" id="npd" min="0" max="${MAX_NEW}" step="1" inputmode="numeric" value="${st.newPerDay}">
       <p class="hint">Quantos cards novos aparecem por dia em cada baralho. Coloque o número que quiser.</p></div>
     <div class="field"><label class="lb">Retenção desejada</label>
-      <select id="ret">${[0.8,0.85,0.9,0.95,1].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
-      <p class="hint">O app agenda a próxima revisão para quando sua chance de lembrar cair até esse valor, seguindo a curva do esquecimento. Mais alto = revisões mais frequentes. Em 100%, o card volta todo dia ou a cada poucos dias, sem esperar você começar a esquecer.</p></div>
+      <select id="ret">${[0.8,0.85,0.9,0.95].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
+      <p class="hint">Quanto maior, mais revisões. Perto de uma prova, use o Modo prova da matéria.</p></div>
     <div class="field"><span class="lb" id="tema-lb">Tema</span>
       <div class="seg" role="radiogroup" aria-labelledby="tema-lb">${THEMES.map(([v,l])=>`<button type="button" role="radio" data-theme-opt="${v}" aria-checked="${getTheme()===v}">${l}</button>`).join('')}</div>
       <p class="hint">Automático segue o modo claro/escuro do aparelho. A escolha vale só neste aparelho e muda na hora.</p></div>
@@ -351,7 +375,7 @@ function viewHome(){
     <h2>Matérias</h2>
     ${list.length?`<div class="grid two">${list.map(s=>{
       const decks=S.decks.filter(d=>d.subjectId===s.id),q=queues(scopeCards({t:'m',id:s.id})),n=scopeCards({t:'m',id:s.id}).length;
-      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${s.id}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span><div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
+      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${s.id}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
     :emptyBox('book','Nenhuma matéria ainda','Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.')}
     <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button></div>
   </main>`;
@@ -362,6 +386,7 @@ function viewSubject(id){
   const q=queues(scopeCards({t:'m',id}));
   return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${s.id}" aria-label="Excluir matéria">${ic('trash')}</button></header>
   <main class="wrap">
+    ${s.examActive?`<div class="exam-row">${examChip(s)}<span class="hint">Os cards desta matéria voltam todo dia.</span></div>`:''}
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${id}">Estudar matéria</a>`:''}</div>
     <h2>Baralhos</h2>
     ${decks.length?`<div class="grid">${decks.map(d=>{
@@ -567,11 +592,11 @@ app.addEventListener('click',async e=>{
       case 'show':await showAnswer();break;
       case 'auth-toggle':authMode=authMode==='login'?'register':'login';render();break;
       case 'rate':rate(+a.dataset.g);break;
-      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,color:COLORS[S.subjects.length%COLORS.length]});
-        if(r){S.subjects.push(await api('POST','/api/subjects',{name:r.name,color:r.color}));render();}break;}
+      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
+        if(r){S.subjects.push(await api('POST','/api/subjects',r));render();}break;}
       case 'edit-subject':{const s=subjectOf(h[1]);if(!s)break;
-        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,onDelete:()=>removeSubject(s)});
-        if(r){Object.assign(s,await api('PUT','/api/subjects/'+s.id,{name:r.name,color:r.color}));render();}break;}
+        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
+        if(r){Object.assign(s,await api('PUT','/api/subjects/'+s.id,r));render();if(r.examMode)toast('Modo prova ligado');}break;}
       case 'new-deck':{const r=await nameModal({title:'Novo baralho'});
         if(r){S.decks.push(await api('POST','/api/decks',{subjectId:h[1],name:r.name}));render();}break;}
       case 'edit-deck':{const d=deckOf(h[1]);if(!d)break;

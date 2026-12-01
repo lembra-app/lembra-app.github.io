@@ -155,18 +155,105 @@ def test_new_cards_limit_has_no_200_cap():
     assert c.put("/api/settings", json={"newPerDay": -1, "retention": 0.9}).status_code == 422
 
 
-def test_retention_100_percent_is_allowed():
+def test_general_retention_is_limited_to_95_percent():
+    c, _ = new_client()
+    for bad in (0.96, 1.0, 0.79):
+        assert c.put("/api/settings", json={"newPerDay": 20, "retention": bad}).status_code == 422
+    assert c.put("/api/settings", json={"newPerDay": 20, "retention": 0.95}).status_code == 200
+
+
+def test_migration_clamps_saved_retention(tmp_path):
+    path = tmp_path / "v2.db"
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.executescript(db.SCHEMA)
+    db.MIGRATIONS[0](con)
+    con.execute("PRAGMA user_version=2")
+    con.execute("INSERT INTO users VALUES ('a','a@b.com',x'00',x'00',1)")
+    con.execute("INSERT INTO users VALUES ('b','b@b.com',x'00',x'00',1)")
+    con.execute("INSERT INTO settings (user_id,retention) VALUES ('a',1.0)")
+    con.execute("INSERT INTO settings (user_id,retention) VALUES ('b',0.7)")
+    con.execute("INSERT INTO subjects VALUES ('s','a','Anatomia','#2f9e6a',1)")
+    con.commit()
+    db.migrate(con)
+    assert dict(con.execute("SELECT user_id, retention FROM settings").fetchall()) == {"a": 0.95, "b": 0.8}
+    row = con.execute("SELECT exam_mode, exam_until FROM subjects WHERE id='s'").fetchone()
+    assert (row["exam_mode"], row["exam_until"]) == (0, None)
+    db.migrate(con)  # rodar de novo não quebra
+    con.close()
+
+
+def reviewed_card(c, deck_id):
+    card = c.post("/api/cards", json=card_body(deck_id)).json()
+    c.post(f"/api/cards/{card['id']}/review", json={"rating": 3})  # vira "revisão", próxima em 4 dias
+    return card
+
+
+def subject_body(s, **kw):
+    return {"name": s["name"], "color": s["color"], **kw}
+
+
+def test_exam_mode_brings_cards_back_every_day():
     c, _ = new_client()
     s, d = make_deck(c)
-    card = c.post("/api/cards", json=card_body(d["id"])).json()
-    assert c.put("/api/settings", json={"newPerDay": 20, "retention": 1.0}).json()["retention"] == 1.0
-    assert c.put("/api/settings", json={"newPerDay": 20, "retention": 1.01}).status_code == 422
+    other = c.post("/api/subjects", json={"name": "Direito", "color": "#0ea5e9"}).json()
+    d2 = c.post("/api/decks", json={"subjectId": other["id"], "name": "Civil"}).json()
+    card, card2 = reviewed_card(c, d["id"]), reviewed_card(c, d2["id"])
+
+    up = c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True)).json()
+    assert up["examMode"] is True and up["examActive"] is True and up["examUntil"] is None
     pv = c.get(f"/api/cards/{card['id']}/preview").json()
-    assert pv["3"] == DAY  # com 100%, "Bom" num card novo volta amanhã
-    r = c.post(f"/api/cards/{card['id']}/review", json={"rating": 3}).json()["card"]
-    pv = c.get(f"/api/cards/{card['id']}/preview").json()
-    assert [round(pv[g] / DAY) for g in ("2", "3", "4")] == [1, 2, 3]  # e depois a cada poucos dias
-    assert r["state"] == "review"
+    assert pv["2"] == pv["3"] == pv["4"] == DAY  # Difícil, Bom e Fácil: amanhã
+    r = c.post(f"/api/cards/{card['id']}/review", json={"rating": 4}).json()["card"]
+    assert r["due"] - r["last"] == DAY and r["s"] > card["s"]  # FSRS segue atualizando a estabilidade
+
+    pv2 = c.get(f"/api/cards/{card2['id']}/preview").json()  # a outra matéria não muda
+    assert pv2["3"] > DAY and pv2["4"] > pv2["3"]
+
+    # renomear sem mandar os campos do modo prova mantém o modo
+    assert c.put(f"/api/subjects/{s['id']}", json={"name": "Anato", "color": s["color"]}).json()["examActive"] is True
+    # desligar: volta aos intervalos normais
+    c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=False))
+    assert c.get(f"/api/cards/{card['id']}/preview").json()["3"] > DAY
+
+
+def test_exam_mode_until_date():
+    import datetime
+    c, _ = new_client()
+    s, d = make_deck(c)
+    card = reviewed_card(c, d["id"])
+    hoje = datetime.date.today().isoformat()
+    up = c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True, examUntil=hoje)).json()
+    assert up["examActive"] is True and up["examUntil"] == hoje
+    assert c.get(f"/api/cards/{card['id']}/preview").json()["3"] == DAY
+
+    ontem = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    con = sqlite3.connect(db.DB_PATH)  # simula a prova ter passado
+    con.execute("UPDATE subjects SET exam_until=? WHERE id=?", (ontem, s["id"]))
+    con.commit()
+    assert c.get(f"/api/cards/{card['id']}/preview").json()["3"] > DAY
+    st = [x for x in c.get("/api/state").json()["subjects"] if x["id"] == s["id"]][0]
+    assert st["examActive"] is False and st["examMode"] is False  # desligado no banco ao listar
+    assert con.execute("SELECT exam_mode FROM subjects WHERE id=?", (s["id"],)).fetchone()[0] == 0
+    con.close()
+
+
+def test_exam_mode_rejects_past_or_invalid_date():
+    import datetime
+    c, _ = new_client()
+    s, d = make_deck(c)
+    ontem = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    assert c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True, examUntil=ontem)).status_code == 422
+    assert c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True, examUntil="31/12/2030")).status_code == 422
+    assert c.post("/api/subjects", json={"name": "X", "color": "#2f9e6a", "examMode": True, "examUntil": ontem}).status_code == 422
+
+
+def test_user_cannot_turn_on_exam_mode_for_someone_else():
+    a, _ = new_client()
+    b, _ = new_client()
+    s, d = make_deck(a)
+    assert b.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True)).status_code == 404
+    assert [x["examMode"] for x in a.get("/api/state").json()["subjects"]] == [False]
 
 
 def test_card_validation_and_edit():

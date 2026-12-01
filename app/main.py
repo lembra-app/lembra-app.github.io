@@ -21,8 +21,9 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
+from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -32,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from . import db
-from .scheduler import DAY, previews, schedule
+from .scheduler import DAY, schedule
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 COOKIE = "lembra_session"
@@ -245,6 +246,21 @@ class CardIn(BaseModel):
 class SubjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$", default="#4c5fd5")
+    # Modo prova: ao editar, campos que não vierem continuam como estão
+    examMode: Optional[bool] = None
+    examUntil: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _exam_date(self):
+        if self.examUntil is not None:
+            try:
+                d = date.fromisoformat(self.examUntil)
+            except ValueError:
+                raise ValueError("Data da prova inválida.")
+            self.examUntil = d.isoformat()
+            if self.examMode and d < date.today():
+                raise ValueError("A data da prova já passou.")
+        return self
 
 
 class DeckIn(BaseModel):
@@ -258,7 +274,7 @@ class DeckRename(BaseModel):
 
 class SettingsIn(BaseModel):
     newPerDay: int = Field(ge=0, le=100_000)  # quantos quiser; o teto só evita números absurdos
-    retention: float = Field(ge=0.7, le=1.0)  # 1.0 = 100%: revisão o mais cedo possível (todo dia)
+    retention: float = Field(ge=0.8, le=0.95)  # perto da prova, use o Modo prova da matéria
 
 
 class ReviewIn(BaseModel):
@@ -286,6 +302,56 @@ def settings_out(r: sqlite3.Row | None) -> dict:
 
 def get_settings(conn: sqlite3.Connection, user_id: str) -> dict:
     return settings_out(conn.execute("SELECT * FROM settings WHERE user_id=?", (user_id,)).fetchone())
+
+
+# ---------- modo prova ----------
+EXAM_RETENTION = 1.0
+
+
+def today() -> str:
+    """Hoje na data local do servidor, "AAAA-MM-DD"."""
+    return date.today().isoformat()
+
+
+def exam_active(exam_mode, exam_until) -> bool:
+    """Ligado e (sem data ou hoje <= data da prova). Depois do dia da prova deixa de valer sozinho."""
+    return bool(exam_mode) and (exam_until is None or today() <= exam_until)
+
+
+def subject_out(r: sqlite3.Row) -> dict:
+    return {"id": r["id"], "name": r["name"], "color": r["color"], "created": r["created"],
+            "examMode": bool(r["exam_mode"]), "examUntil": r["exam_until"],
+            "examActive": exam_active(r["exam_mode"], r["exam_until"])}
+
+
+def expire_exams(conn: sqlite3.Connection, user_id: str) -> None:
+    """Desliga (no banco) o modo prova das matérias cuja data já passou, para a tela refletir."""
+    conn.execute("UPDATE subjects SET exam_mode=0 WHERE user_id=? AND exam_mode=1 "
+                 "AND exam_until IS NOT NULL AND exam_until<?", (user_id, today()))
+
+
+def card_in_exam(conn: sqlite3.Connection, user_id: str, card: dict) -> bool:
+    r = conn.execute("SELECT s.exam_mode, s.exam_until FROM decks d JOIN subjects s ON s.id=d.subject_id "
+                     "WHERE d.id=? AND d.user_id=?", (card["deckId"], user_id)).fetchone()
+    return bool(r) and exam_active(r["exam_mode"], r["exam_until"])
+
+
+def effective_retention(conn: sqlite3.Connection, user_id: str, card: dict) -> float:
+    """Retenção usada para agendar/prever este card: 100% se a matéria está no Modo prova,
+    senão a retenção geral do usuário. Todo agendamento passa por aqui."""
+    if card_in_exam(conn, user_id, card):
+        return EXAM_RETENTION
+    return get_settings(conn, user_id)["retention"]
+
+
+def plan(conn: sqlite3.Connection, user_id: str, card: dict, g: int, now: int) -> dict:
+    """Card reagendado após a nota g. O FSRS atualiza estabilidade e dificuldade como sempre;
+    no Modo prova a próxima data fica em no máximo 1 dia (com 100% o FSRS ainda separaria
+    Difícil/Bom/Fácil em 1/2/3 dias), para todo card voltar todo dia."""
+    n = schedule(card, g, now, effective_retention(conn, user_id, card))
+    if card_in_exam(conn, user_id, card):
+        n["due"] = min(n["due"], now + DAY)
+    return n
 
 
 def own_card(conn: sqlite3.Connection, user_id: str, cid: str) -> sqlite3.Row:
@@ -343,11 +409,11 @@ def gc_images(conn: sqlite3.Connection, user_id: str) -> None:
 def state(user: User, conn: Conn):
     uid = user["id"]
     since = now_ms() - 48 * 3600_000
+    expire_exams(conn, uid)
     return {
         "email": user["email"],
         "auth": AUTH_REQUIRED,
-        "subjects": [dict(r) for r in conn.execute(
-            "SELECT id, name, color, created FROM subjects WHERE user_id=?", (uid,))],
+        "subjects": [subject_out(r) for r in conn.execute("SELECT * FROM subjects WHERE user_id=?", (uid,))],
         "decks": [deck_out(r) for r in conn.execute("SELECT * FROM decks WHERE user_id=?", (uid,))],
         "cards": [card_out(r) for r in conn.execute("SELECT * FROM cards WHERE user_id=?", (uid,))],
         "revlog": [{"cardId": r["card_id"], "deckId": r["deck_id"], "ts": r["ts"], "g": r["g"], "prev": r["prev"]}
@@ -370,18 +436,24 @@ def put_settings(body: SettingsIn, user: User, conn: Conn):
 @app.post("/api/subjects")
 def create_subject(body: SubjectIn, user: User, conn: Conn):
     sid, created = new_id(), now_ms()
-    conn.execute("INSERT INTO subjects (id,user_id,name,color,created) VALUES (?,?,?,?,?)",
-                 (sid, user["id"], body.name.strip(), body.color, created))
+    conn.execute("INSERT INTO subjects (id,user_id,name,color,created,exam_mode,exam_until) VALUES (?,?,?,?,?,?,?)",
+                 (sid, user["id"], body.name.strip(), body.color, created, int(bool(body.examMode)), body.examUntil))
     conn.commit()
-    return {"id": sid, "name": body.name.strip(), "color": body.color, "created": created}
+    return subject_out(own_subject(conn, user["id"], sid))
 
 
 @app.put("/api/subjects/{sid}")
 def update_subject(sid: str, body: SubjectIn, user: User, conn: Conn):
     row = own_subject(conn, user["id"], sid)
-    conn.execute("UPDATE subjects SET name=?, color=? WHERE id=?", (body.name.strip(), body.color, sid))
+    sent = body.model_fields_set
+    mode = int(body.examMode) if "examMode" in sent and body.examMode is not None else row["exam_mode"]
+    until = body.examUntil if "examUntil" in sent else row["exam_until"]
+    if mode and until is not None and until < today():
+        raise HTTPException(422, "A data da prova já passou.")
+    conn.execute("UPDATE subjects SET name=?, color=?, exam_mode=?, exam_until=? WHERE id=?",
+                 (body.name.strip(), body.color, mode, until, sid))
     conn.commit()
-    return {"id": sid, "name": body.name.strip(), "color": body.color, "created": row["created"]}
+    return subject_out(own_subject(conn, user["id"], sid))
 
 
 @app.delete("/api/subjects/{sid}", status_code=204)
@@ -465,16 +537,16 @@ def delete_card(cid: str, user: User, conn: Conn):
 @app.get("/api/cards/{cid}/preview")
 def preview(cid: str, user: User, conn: Conn):
     card = card_out(own_card(conn, user["id"], cid))
-    retention = get_settings(conn, user["id"])["retention"]
-    return previews(card, now_ms(), retention)
+    now = now_ms()
+    # quanto falta (ms) para a próxima revisão em cada nota, para os botões
+    return {g: plan(conn, user["id"], card, g, now)["due"] - now for g in (1, 2, 3, 4)}
 
 
 @app.post("/api/cards/{cid}/review")
 def review(cid: str, body: ReviewIn, user: User, conn: Conn):
     card = card_out(own_card(conn, user["id"], cid))
-    retention = get_settings(conn, user["id"])["retention"]
     now = now_ms()
-    n = schedule(card, body.rating, now, retention)
+    n = plan(conn, user["id"], card, body.rating, now)
     conn.execute(
         "UPDATE cards SET state=?, due=?, last=?, s=?, d=?, reps=?, lapses=? WHERE id=?",
         (n["state"], n["due"], n["last"], n["s"], n["d"], n["reps"], n["lapses"], cid))
