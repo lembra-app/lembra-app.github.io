@@ -33,23 +33,29 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 
 ## Identidade visual
 
-Minimalista, leve e fofa, em rosa pastel. Referências (não versionadas) em `design/referencias/`;
-capturas de todas as telas em `design/capturas/` (390px e 1280px, claro e escuro). A pasta `design/`
-está no `.gitignore`.
+Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos detalhes**. Referências
+(não versionadas) em `design/referencias/`; capturas de todas as telas em `design/capturas/` (390px e
+1280px, claro e escuro). A pasta `design/` está no `.gitignore`.
 
 - **Paleta** (variáveis em `:root` no `static/style.css`):
-  - Claro: fundo `#FFF8FA`, card `#FFFFFF`, texto ameixa `#3A2E39`, secundário `#74636F`, linhas `#F3E3EA`,
-    rosa `#D6578C` (foco, barras, enfeites; **nunca como texto**), rosa de texto/links `#B8396F`,
-    fundo de destaque `#FFF0F5`, campos `#FFF5F8`. Botão principal em degradê `#F7A1C4 → #EE7FAE` com texto ameixa.
-    Blocos de números: rosa `#FFF0F5`/`#AD3768`, lilás `#EFE6FD`/`#5B3FA0`, pêssego `#FFEBDD`/`#8A4B14`.
+  - Claro: fundo e cards `#FFFFFF`, linhas/bordas `#EEEDF0`, campos e painéis internos `#FAFAFB`,
+    texto ameixa `#3A2E39`, secundário `#6E6670`. Painéis brancos têm borda fina e sombra neutra
+    (`0 1px 2px rgba(20,20,30,.04), 0 6px 18px rgba(20,20,30,.06)`); fundo do modal `rgba(20,20,25,.45)`.
+  - Rosa só nos detalhes: botão principal chapado `#F8C8DC` (hover `#F4B5CF`) com texto ameixa; botão
+    secundário branco com borda neutra e texto/ícone `#B8396F`; foco e ponto do "Lembra." em rosa;
+    barras da agenda e progresso do estudo `#F2A7C6` (dia selecionado `#D6578C`); chips "Adicionar imagem",
+    etiquetas e item ativo em `#FFF0F5` com texto `#B8396F`. Rosa `#D6578C` **nunca como texto**.
+  - Blocos de números da tela inicial: rosa `#FFF2F7`/`#AD3768`, lilás `#F6F1FE`/`#5B3FA0`, pêssego `#FFF6EE`/`#8A4B14`.
   - Notas (fundo/texto): Errei `#FFD9D9`/`#A8322D`, Difícil `#FFE8CC`/`#8F5600`, Bom `#D6F3E3`/`#1F7149`,
     Fácil `#DDEBFF`/`#2A5BA3`.
-  - Escuro: fundo `#1E1820`, card `#2A222C`, texto `#F6EDF2`, secundário `#B6A6B1`, linhas `#3A2F3B`,
-    destaque `#F59AC0`; notas e blocos em versões escuras e dessaturadas (no próprio CSS).
-  - Matérias: degradê da cor da matéria misturada com branco (14% → 34%) no claro e com o card (18% → 32%)
-    no escuro, via `color-mix`; qualquer cor (as 24 ou a do seletor livre) vira pastel. Todo o texto do card
-    da matéria fica na cor do texto principal, para passar no contraste em qualquer cor.
-  - Contraste: todo texto ≥ 4,5:1 (WCAG AA), conferido automaticamente em todas as capturas (pior caso 4,59:1).
+  - Matérias: degradê quase branco da cor da matéria (5% → 16% sobre branco), borda fina na cor a 25% e
+    livro decorativo na cor a 10% de opacidade. Testado com as 24 cores e com preto/azul-marinho do seletor livre.
+  - Escuro: fundo `#17161A`, cards `#222126`, linhas `#2F2D33`, campos `#29282D`, painéis `#1D1C21`, texto
+    `#F6EDF2`, secundário `#ABA6AE`, rosa `#F59AC0` só nos detalhes, botão principal `#D9A3BA` com texto
+    `#17161A`; matérias 8% → 18% sobre o card, borda misturada com cinza `#4A4850` (para cores escuras não sumirem).
+  - Contraste (WCAG AA, ≥ 4,5:1), conferido automaticamente em todo texto das 40 capturas: pior caso 4,59:1
+    (intervalo dentro da pílula "Errei"). Botão principal 8,77 (claro) / 8,49 (escuro); secundário 5,53 / 6,70;
+    texto rosa 5,45 sobre branco e 4,94 sobre `#FFF0F5` / 7,82; pílulas de nota 5,05–5,57 / 8,72–9,01.
 - **Fontes:** Fredoka (títulos, marca, números; pesos 500 e 600) e Nunito (texto; 400, 600, 700), em
   `static/fonts/` (subconjunto latin, `font-display: swap`, sem CDN), licença SIL OFL em `static/fonts/OFL-*.txt`.
   Vieram do pacote `@fontsource`.

@@ -190,7 +190,7 @@ function openCardEditor(deckId,card){
     return ds.length?`<optgroup label="${esc(s.name)}">${ds.map(d=>`<option value="${esc(d.id)}"${d.id===card.deckId?' selected':''}>${esc(d.name)}</option>`).join('')}</optgroup>`:'';
   }).join('')}</select></div>`;
   const field=(k,label,ph)=>`<div class="field"><div class="lbrow"><label class="lb" for="ta-${k}">${label}</label>
-    <label class="btn small soft">${ic('image')}Adicionar imagem<input type="file" accept="image/*" multiple data-f="${k}"></label></div>
+    <label class="btn small chip">${ic('image')}Adicionar imagem<input type="file" accept="image/*" multiple data-f="${k}"></label></div>
     <textarea rows="3" id="ta-${k}" data-t="${k}" placeholder="${ph}"></textarea>
     <div class="thumbs" data-th="${k}"></div></div>`;
   const o=openModal(`<div class="editor"><h3>${isNew?'Novo card':'Editar card'}</h3>
