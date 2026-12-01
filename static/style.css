@@ -237,3 +237,9 @@ h2 .linkbtn{font-family:var(--f-text);font-size:.82rem}
 @keyframes rise{from{opacity:0;transform:translateY(16px)}}
 @keyframes flipOut{to{transform:rotateY(90deg)}}
 @keyframes flipIn{from{transform:rotateY(-90deg)}}
+
+/* excluir */
+.icon.danger:hover{color:var(--g1)}
+.crow .del{flex:none;width:44px;height:44px;margin:-8px -10px -8px -4px;border:0;border-radius:99px;background:transparent;color:var(--mut);display:grid;place-items:center;cursor:pointer}
+.crow .del .ico{width:19px;height:19px}
+.crow .del:hover,.crow .del:focus-visible{background:var(--g1bg);color:var(--g1)}

@@ -18,6 +18,7 @@ const ICONS={
   calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   sparkles:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+  trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
 };
 const ic=(n,cls='')=>`<svg class="ico${cls?' '+cls:''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[n]}</svg>`;
@@ -73,19 +74,13 @@ function scopeCards(sc){
   return S.cards;
 }
 function queues(cards,now=Date.now()){
-  const eod=endOfDay(now),sod=startOfDay(now),lim=S.settings.newPerDay;
-  const learnNow=[],learnSoon=[],rev=[],byDeck={};
+  // sem limite diário: todos os cards novos ficam disponíveis, do mais antigo ao mais novo
+  const eod=endOfDay(now);
+  const learnNow=[],learnSoon=[],rev=[],news=[];
   for(const c of cards){
     if(c.state==='learning'){if(c.due<=now)learnNow.push(c);else if(c.due<=now+20*MIN)learnSoon.push(c);}
     else if(c.state==='review'){if(c.due<=eod)rev.push(c);}
-    else(byDeck[c.deckId]||(byDeck[c.deckId]=[])).push(c);
-  }
-  const intro={};
-  for(const r of S.revlog)if(r.ts>=sod&&r.prev==='new')intro[r.deckId]=(intro[r.deckId]||0)+1;
-  const news=[];
-  for(const k in byDeck){
-    byDeck[k].sort((a,b)=>a.created-b.created);
-    news.push(...byDeck[k].slice(0,Math.max(0,lim-(intro[k]||0))));
+    else news.push(c);
   }
   const by=f=>(a,b)=>a[f]-b[f];
   learnNow.sort(by('due'));learnSoon.sort(by('due'));rev.sort(by('due'));news.sort(by('created'));
@@ -260,32 +255,48 @@ function openCardEditor(deckId,card){
     else if(x==='more'){
       if(await save()){Object.assign(m,blank());ta('front').value='';ta('back').value='';draw('front');draw('back');$('.err',o).textContent='';ta('front').focus();toast('Card salvo');render();}
     }else if(x==='del'){
-      if(await askConfirm('Excluir este card? Não dá pra desfazer.')){
-        await api('DELETE','/api/cards/'+card.id);
-        S.cards=S.cards.filter(c=>c.id!==card.id);
-        S.revlog=S.revlog.filter(r=>r.cardId!==card.id);
-        o.close();render();
-      }
+      if(await removeCard(card))o.close();
     }
   });
   setTimeout(()=>ta('front').focus(),30);
+}
+
+// ---------- excluir (sempre pede confirmação) ----------
+const plural=(n,um,varios)=>`${n} ${n===1?um:varios}`;
+async function removeSubject(s){
+  const ds=S.decks.filter(d=>d.subjectId===s.id),n=scopeCards({t:'m',id:s.id}).length;
+  if(!await askConfirm(`Excluir a matéria “${esc(s.name)}” com ${plural(ds.length,'baralho','baralhos')} e ${plural(n,'card','cards')}? Não dá pra desfazer.`))return false;
+  await api('DELETE','/api/subjects/'+s.id);deleteSubject(s.id);toast('Matéria excluída');return true;
+}
+async function removeDeck(d){
+  const n=scopeCards({t:'d',id:d.id}).length;
+  if(!await askConfirm(`Excluir o baralho “${esc(d.name)}” e ${n===1?'seu card':`seus ${n} cards`}? Não dá pra desfazer.`))return false;
+  const sid=d.subjectId;await api('DELETE','/api/decks/'+d.id);deleteDeck(d.id);toast('Baralho excluído');
+  if(location.hash==='#/m/'+sid)render();else location.hash='#/m/'+sid;
+  return true;
+}
+async function removeCard(card){
+  if(!await askConfirm('Excluir este card? Não dá pra desfazer.'))return false;
+  await api('DELETE','/api/cards/'+card.id);
+  S.cards=S.cards.filter(c=>c.id!==card.id);
+  S.revlog=S.revlog.filter(r=>r.cardId!==card.id);
+  toast('Card excluído');render();return true;
 }
 
 // ---------- configurações ----------
 function openSettings(){
   const st=S.settings;
   const o=openModal(`<h3>Configurações</h3>
-    <div class="field"><label class="lb">Cards novos por dia (em cada baralho)</label><input type="number" id="npd" min="0" max="200" value="${st.newPerDay}"></div>
     <div class="field"><label class="lb">Retenção desejada</label>
-      <select id="ret">${[0.8,0.85,0.9,0.95].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
-      <p class="hint">O app agenda a próxima revisão para quando sua chance de lembrar cair até esse valor, seguindo a curva do esquecimento. Mais alto = revisões mais frequentes.</p></div>
+      <select id="ret">${[0.8,0.85,0.9,0.95,1].map(v=>`<option value="${v}"${v===st.retention?' selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
+      <p class="hint">O app agenda a próxima revisão para quando sua chance de lembrar cair até esse valor, seguindo a curva do esquecimento. Mais alto = revisões mais frequentes. Em 100%, o card volta todo dia ou a cada poucos dias, sem esperar você começar a esquecer.</p></div>
     ${S.auth?`<div class="field"><label class="lb">Conta</label>
       <div class="row"><span class="hint" style="flex:1;margin:0">${esc(S.user)}</span><button class="btn small" data-x="out">Sair</button></div></div>`:'<p class="hint">Modo teste: sem login, tudo fica em uma conta local.</p>'}
     <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   o.addEventListener('click',async e=>{
     const b=e.target.closest('[data-x]');if(!b)return;
     if(b.dataset.x==='ok'){
-      S.settings=await api('PUT','/api/settings',{newPerDay:Math.max(0,Math.min(200,parseInt($('#npd',o).value,10)||0)),retention:parseFloat($('#ret',o).value)||0.9});
+      S.settings=await api('PUT','/api/settings',{newPerDay:st.newPerDay,retention:parseFloat($('#ret',o).value)||0.9});
       o.close();render();toast('Configurações salvas');
     }else if(b.dataset.x==='out'){
       await api('POST','/api/logout');o.close();authMode='login';S.user=null;S.subjects=[];S.decks=[];S.cards=[];S.revlog=[];location.hash='#/';render();
@@ -306,7 +317,7 @@ function viewHome(){
   return `<header class="top"><div class="brand">Lembra<i>.</i></div><button class="icon" data-a="settings" aria-label="Configurações">${ic('settings')}</button></header>
   <main class="wrap">
     <section class="hero">
-      <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos hoje</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
+      <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
       ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled>${S.cards.length?`${ic('check')}Tudo em dia por hoje`:'Crie seu primeiro card para começar'}</button>`}
       ${S.cards.length?`<a class="btn soft" href="#/revisoes" style="width:100%">${ic('calendar')}Ver agenda de revisões</a>`:''}
     </section>
@@ -322,7 +333,7 @@ function viewSubject(id){
   const s=subjectOf(id);if(!s)return null;
   const decks=S.decks.filter(d=>d.subjectId===id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const q=queues(scopeCards({t:'m',id}));
-  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button></header>
+  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${s.id}" aria-label="Excluir matéria">${ic('trash')}</button></header>
   <main class="wrap">
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${id}">Estudar matéria</a>`:''}</div>
     <h2>Baralhos</h2>
@@ -375,8 +386,7 @@ function viewAgenda(){
   let base=S.cards;
   if(agenda.subject){const ids=new Set(S.decks.filter(d=>d.subjectId===agenda.subject).map(d=>d.id));base=base.filter(c=>ids.has(c.deckId));}
   const studied=base.filter(c=>c.state==='learning'||c.state==='review');
-  const newToday=queues(base,now).news;                       // novos liberados para hoje (respeita o limite diário)
-  const waiting=base.filter(c=>c.state==='new').length-newToday.length; // novos acima do limite de hoje
+  const newToday=queues(base,now).news;                       // todos os novos entram em "hoje"
   if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div style="margin-top:12px">${emptyBox('calendar','Nada para estudar ainda','Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.')}</div></main>`;
   const cards=studied.concat(newToday);
   const counts=Array(14).fill(0);let later=0;
@@ -402,7 +412,6 @@ function viewAgenda(){
       </div>
       <h2 style="margin:16px 0 0">Próximos 14 dias</h2>
       <div class="fc">${bars}</div>
-      ${waiting>0?`<p class="hint" style="margin:6px 0 0">+${waiting} ${waiting===1?'card novo esperando':'cards novos esperando'}: o limite é ${S.settings.newPerDay} por dia em cada baralho (muda em Configurações).</p>`:''}
       ${later?`<button class="linkbtn" data-a="agenda-day" data-d="14">${agenda.day===14?ic('check'):''}Mais ${later} ${later===1?'card':'cards'} daqui a 14 dias ou mais</button>`:''}
     </div>
     <h2>${agenda.day===null?'Todos, do mais próximo ao mais distante':esc(dayTitle(agenda.day))}${agenda.day!==null?` <button class="linkbtn" data-a="agenda-day" data-d="${agenda.day}">limpar</button>`:''}</h2>
@@ -416,12 +425,12 @@ function cardRows(deckId,term=''){
   if(!cs.length)return t?emptyBox('search','Nada encontrado','Tente outra palavra.'):emptyBox('sparkles','Nenhum card ainda','Toque em “Novo card” para criar o primeiro.');
   return `<div class="grid">${cs.map(c=>{
     const img=[...(c.front.imgs||[]),...(c.back.imgs||[])].find(okImg);
-    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?`<img src="${esc(img)}" alt="">`:''}${stateBadge(c)}</div>`}).join('')}</div>`;
+    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?`<img src="${esc(img)}" alt="">`:''}${stateBadge(c)}<button class="del" data-a="del-card" data-id="${c.id}" aria-label="Excluir card">${ic('trash')}</button></div>`}).join('')}</div>`;
 }
 function viewDeck(id){
   const d=deckOf(id);if(!d)return null;
   const s=subjectOf(d.subjectId),q=queues(scopeCards({t:'d',id}));
-  return `<header class="top"><a class="icon" href="#/m/${d.subjectId}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button></header>
+  return `<header class="top"><a class="icon" href="#/m/${d.subjectId}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button><button class="icon danger" data-a="del-deck" data-id="${d.id}" aria-label="Excluir baralho">${ic('trash')}</button></header>
   <main class="wrap">
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${id}">Estudar</a>`:''}</div>
     <div class="row" style="margin-top:14px"><button class="btn primary" data-a="new-card">${ic('plus')}Novo card</button></div>
@@ -532,17 +541,16 @@ app.addEventListener('click',async e=>{
       case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,color:COLORS[S.subjects.length%COLORS.length]});
         if(r){S.subjects.push(await api('POST','/api/subjects',{name:r.name,color:r.color}));render();}break;}
       case 'edit-subject':{const s=subjectOf(h[1]);if(!s)break;
-        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,onDelete:async()=>{
-          const ds=S.decks.filter(d=>d.subjectId===s.id),n=scopeCards({t:'m',id:s.id}).length;
-          if(await askConfirm(`Excluir a matéria “${esc(s.name)}” com ${ds.length} baralhos e ${n} cards? Não dá pra desfazer.`)){await api('DELETE','/api/subjects/'+s.id);deleteSubject(s.id);}}});
+        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,onDelete:()=>removeSubject(s)});
         if(r){Object.assign(s,await api('PUT','/api/subjects/'+s.id,{name:r.name,color:r.color}));render();}break;}
       case 'new-deck':{const r=await nameModal({title:'Novo baralho'});
         if(r){S.decks.push(await api('POST','/api/decks',{subjectId:h[1],name:r.name}));render();}break;}
       case 'edit-deck':{const d=deckOf(h[1]);if(!d)break;
-        const r=await nameModal({title:'Editar baralho',name:d.name,onDelete:async()=>{
-          const n=scopeCards({t:'d',id:d.id}).length;
-          if(await askConfirm(`Excluir o baralho “${esc(d.name)}” e seus ${n} cards? Não dá pra desfazer.`)){const sid=d.subjectId;await api('DELETE','/api/decks/'+d.id);deleteDeck(d.id);location.hash='#/m/'+sid;}}});
+        const r=await nameModal({title:'Editar baralho',name:d.name,onDelete:()=>removeDeck(d)});
         if(r){Object.assign(d,await api('PUT','/api/decks/'+d.id,{name:r.name}));render();}break;}
+      case 'del-subject':{const s=subjectOf(a.dataset.id);if(s)await removeSubject(s);break;}
+      case 'del-deck':{const d=deckOf(a.dataset.id);if(d)await removeDeck(d);break;}
+      case 'del-card':{const c=S.cards.find(x=>x.id===a.dataset.id);if(c)await removeCard(c);break;}
       case 'new-card':openCardEditor(h[1],null);break;
       case 'edit-card':{const c=S.cards.find(x=>x.id===a.dataset.id);if(c)openCardEditor(c.deckId,c);break;}
       case 'agenda-day':{const d=+a.dataset.d;agenda.day=agenda.day===d?null:d;agenda.limit=100;render();break;}

@@ -148,6 +148,20 @@ def test_full_study_flow():
     assert pv2["3"] != pv["3"]  # a retenção nova mudou o intervalo
 
 
+def test_retention_100_percent_is_allowed():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    card = c.post("/api/cards", json=card_body(d["id"])).json()
+    assert c.put("/api/settings", json={"newPerDay": 20, "retention": 1.0}).json()["retention"] == 1.0
+    assert c.put("/api/settings", json={"newPerDay": 20, "retention": 1.01}).status_code == 422
+    pv = c.get(f"/api/cards/{card['id']}/preview").json()
+    assert pv["3"] == DAY  # com 100%, "Bom" num card novo volta amanhã
+    r = c.post(f"/api/cards/{card['id']}/review", json={"rating": 3}).json()["card"]
+    pv = c.get(f"/api/cards/{card['id']}/preview").json()
+    assert [round(pv[g] / DAY) for g in ("2", "3", "4")] == [1, 2, 3]  # e depois a cada poucos dias
+    assert r["state"] == "review"
+
+
 def test_card_validation_and_edit():
     c, _ = new_client()
     s, d = make_deck(c)
