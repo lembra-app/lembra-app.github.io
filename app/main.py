@@ -21,7 +21,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -344,6 +344,24 @@ def effective_retention(conn: sqlite3.Connection, user_id: str, card: dict) -> f
     return get_settings(conn, user_id)["retention"]
 
 
+def end_of_today_ms() -> int:
+    """Último milissegundo de hoje, na data local do servidor (a mesma régua do exam_active)."""
+    tomorrow = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
+    return int(tomorrow.timestamp() * 1000) - 1
+
+
+def pull_forward_for_exam(conn: sqlite3.Connection, user_id: str, subject_id: str) -> int:
+    """Ao LIGAR o Modo prova, traz para agora os cards em revisão da matéria marcados para depois
+    de hoje, para entrarem na fila de hoje. Só mexe no due: estabilidade, dificuldade, reps e
+    revlog ficam como estão; cards novos e em aprendizado não mudam. Devolve quantos cards mudaram."""
+    cur = conn.execute(
+        "UPDATE cards SET due=? WHERE user_id=? AND state='review' AND due>? "
+        "AND deck_id IN (SELECT d.id FROM decks d JOIN subjects s ON s.id=d.subject_id "
+        "                WHERE s.id=? AND s.user_id=? AND d.user_id=?)",
+        (now_ms(), user_id, end_of_today_ms(), subject_id, user_id, user_id))
+    return cur.rowcount
+
+
 def plan(conn: sqlite3.Connection, user_id: str, card: dict, g: int, now: int) -> dict:
     """Card reagendado após a nota g. O FSRS atualiza estabilidade e dificuldade como sempre;
     no Modo prova a próxima data fica em no máximo 1 dia (com 100% o FSRS ainda separaria
@@ -438,8 +456,9 @@ def create_subject(body: SubjectIn, user: User, conn: Conn):
     sid, created = new_id(), now_ms()
     conn.execute("INSERT INTO subjects (id,user_id,name,color,created,exam_mode,exam_until) VALUES (?,?,?,?,?,?,?)",
                  (sid, user["id"], body.name.strip(), body.color, created, int(bool(body.examMode)), body.examUntil))
+    pulled = pull_forward_for_exam(conn, user["id"], sid) if exam_active(body.examMode, body.examUntil) else 0
     conn.commit()
-    return subject_out(own_subject(conn, user["id"], sid))
+    return {**subject_out(own_subject(conn, user["id"], sid)), "pulledForward": pulled}
 
 
 @app.put("/api/subjects/{sid}")
@@ -450,10 +469,13 @@ def update_subject(sid: str, body: SubjectIn, user: User, conn: Conn):
     until = body.examUntil if "examUntil" in sent else row["exam_until"]
     if mode and until is not None and until < today():
         raise HTTPException(422, "A data da prova já passou.")
+    was_active = exam_active(row["exam_mode"], row["exam_until"])
     conn.execute("UPDATE subjects SET name=?, color=?, exam_mode=?, exam_until=? WHERE id=?",
                  (body.name.strip(), body.color, mode, until, sid))
+    # só ao passar de inativo para ativo; renomear ou mudar a data com o modo já ativo não antecipa de novo
+    pulled = pull_forward_for_exam(conn, user["id"], sid) if exam_active(mode, until) and not was_active else 0
     conn.commit()
-    return subject_out(own_subject(conn, user["id"], sid))
+    return {**subject_out(own_subject(conn, user["id"], sid)), "pulledForward": pulled}
 
 
 @app.delete("/api/subjects/{sid}", status_code=204)

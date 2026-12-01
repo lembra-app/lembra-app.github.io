@@ -593,10 +593,12 @@ app.addEventListener('click',async e=>{
       case 'auth-toggle':authMode=authMode==='login'?'register':'login';render();break;
       case 'rate':rate(+a.dataset.g);break;
       case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
-        if(r){S.subjects.push(await api('POST','/api/subjects',r));render();}break;}
+        if(r){const {pulledForward,...sub}=await api('POST','/api/subjects',r);S.subjects.push(sub);render();if(sub.examActive)toast('Modo prova ligado');}break;}
       case 'edit-subject':{const s=subjectOf(h[1]);if(!s)break;
         const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
-        if(r){Object.assign(s,await api('PUT','/api/subjects/'+s.id,r));render();if(r.examMode)toast('Modo prova ligado');}break;}
+        if(r){const was=s.examActive,{pulledForward:n=0,...sub}=await api('PUT','/api/subjects/'+s.id,r);Object.assign(s,sub);
+          if(n)await loadState(); // os cards antecipados entram na fila e nos contadores de hoje
+          render();if(sub.examActive&&!was)toast(n?`Modo prova ligado: ${n} ${n===1?'card volta':'cards voltam'} hoje`:'Modo prova ligado');}break;}
       case 'new-deck':{const r=await nameModal({title:'Novo baralho'});
         if(r){S.decks.push(await api('POST','/api/decks',{subjectId:h[1],name:r.name}));render();}break;}
       case 'edit-deck':{const d=deckOf(h[1]);if(!d)break;

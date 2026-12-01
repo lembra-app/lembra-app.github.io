@@ -217,6 +217,94 @@ def test_exam_mode_brings_cards_back_every_day():
     assert c.get(f"/api/cards/{card['id']}/preview").json()["3"] > DAY
 
 
+def card_due(c, cid):
+    return next(x for x in c.get("/api/state").json()["cards"] if x["id"] == cid)
+
+
+def set_due(cid, days):
+    con = sqlite3.connect(db.DB_PATH)
+    con.execute("UPDATE cards SET due=? WHERE id=?", (main.now_ms() + days * DAY, cid))
+    con.commit()
+    con.close()
+
+
+def test_turning_exam_mode_on_brings_review_cards_back_today():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    rev = reviewed_card(c, d["id"])
+    set_due(rev["id"], 20)
+    new = c.post("/api/cards", json=card_body(d["id"], "novo")).json()
+    learn = c.post("/api/cards", json=card_body(d["id"], "aprendendo")).json()
+    c.post(f"/api/cards/{learn['id']}/review", json={"rating": 1})  # vira "aprendendo"
+    before = {x["id"]: x for x in c.get("/api/state").json()["cards"]}
+    assert before[learn["id"]]["state"] == "learning" and before[new["id"]]["state"] == "new"
+
+    # outra matéria do mesmo usuário e uma matéria de outro usuário
+    other_s = c.post("/api/subjects", json={"name": "Direito", "color": "#0ea5e9"}).json()
+    other_d = c.post("/api/decks", json={"subjectId": other_s["id"], "name": "Civil"}).json()
+    other = reviewed_card(c, other_d["id"])
+    set_due(other["id"], 20)
+    b, _ = new_client()
+    bs, bd = make_deck(b)
+    bcard = reviewed_card(b, bd["id"])
+    set_due(bcard["id"], 20)
+    other_due, b_due = card_due(c, other["id"])["due"], card_due(b, bcard["id"])["due"]
+
+    up = c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True)).json()
+    assert up["pulledForward"] == 1 and up["examActive"] is True
+    after = {x["id"]: x for x in c.get("/api/state").json()["cards"]}
+    r = after[rev["id"]]
+    assert r["due"] <= main.now_ms()  # vencido: entra na fila de hoje
+    assert (r["s"], r["d"], r["reps"], r["state"]) == (before[rev["id"]]["s"], before[rev["id"]]["d"],
+                                                      before[rev["id"]]["reps"], "review")
+    assert after[new["id"]]["due"] == before[new["id"]]["due"]
+    assert after[learn["id"]]["due"] == before[learn["id"]]["due"]
+    assert card_due(c, other["id"])["due"] == other_due
+    assert card_due(b, bcard["id"])["due"] == b_due
+
+    # renomear com o modo já ativo não antecipa de novo
+    reviewed = reviewed_card(c, d["id"])
+    set_due(reviewed["id"], 20)
+    again = c.put(f"/api/subjects/{s['id']}", json={"name": "Anato", "color": s["color"]}).json()
+    assert again["pulledForward"] == 0
+    assert card_due(c, reviewed["id"])["due"] > main.now_ms() + 19 * DAY
+
+
+def test_turning_exam_mode_off_changes_no_due():
+    c, _ = new_client()
+    s, d = make_deck(c)
+    c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=True))
+    card = reviewed_card(c, d["id"])  # respondido no modo prova: volta amanhã
+    set_due(card["id"], 5)
+    before = card_due(c, card["id"])["due"]
+    off = c.put(f"/api/subjects/{s['id']}", json=subject_body(s, examMode=False)).json()
+    assert off["pulledForward"] == 0 and off["examActive"] is False
+    assert card_due(c, card["id"])["due"] == before
+
+
+def test_new_date_on_expired_exam_mode_brings_cards_back():
+    import datetime
+    c, _ = new_client()
+    s, d = make_deck(c)
+    card = reviewed_card(c, d["id"])
+    set_due(card["id"], 20)
+    ontem = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    con = sqlite3.connect(db.DB_PATH)  # modo ligado, mas a prova já passou (inativo)
+    con.execute("UPDATE subjects SET exam_mode=1, exam_until=? WHERE id=?", (ontem, s["id"]))
+    con.commit()
+    con.close()
+    hoje = datetime.date.today().isoformat()
+    up = c.put(f"/api/subjects/{s['id']}", json={"name": s["name"], "color": s["color"], "examUntil": hoje}).json()
+    assert up["examActive"] is True and up["pulledForward"] == 1
+    assert card_due(c, card["id"])["due"] <= main.now_ms()
+
+
+def test_creating_subject_in_exam_mode_reports_pulled_forward():
+    c, _ = new_client()
+    r = c.post("/api/subjects", json={"name": "Prova já", "color": "#2f9e6a", "examMode": True}).json()
+    assert r["examActive"] is True and r["pulledForward"] == 0
+
+
 def test_exam_mode_until_date():
     import datetime
     c, _ = new_client()

@@ -18,7 +18,7 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
 
 - Matéria (pasta com cor) → Baralho → Card (texto + até 6 imagens por lado). Dá para mover um card
   para outro baralho (editar card → campo "Baralho"); o histórico vai junto.
-- Revisão espaçada pela curva do esquecimento (FSRS-4.5, em `app/scheduler.py`): botões Errei / Difícil / Bom / Fácil com o intervalo previsto; retenção desejada geral nas Configurações, de 80% a 95% (o 100% saiu: desligava a revisão espaçada sem a pessoa perceber). Cards novos por dia (em cada baralho) também nas Configurações, sem o teto antigo de 200: a pessoa escolhe o número. A resposta aparece na hora; os intervalos dos botões chegam logo depois.
+- Revisão espaçada pela curva do esquecimento (FSRS-4.5, em `app/scheduler.py`): botões Errei / Difícil / Bom / Fácil com o intervalo previsto; retenção desejada geral nas Configurações, de 80% a 95%. O 100% saiu do geral: com 100% o FSRS ainda separaria Difícil/Bom/Fácil em 1/2/3 dias, e isso valeria para todas as matérias o tempo todo; para revisar tudo todo dia perto de uma prova existe o Modo prova, que limita a 1 dia. Cards novos por dia (em cada baralho) também nas Configurações, sem o teto antigo de 200: a pessoa escolhe o número. A resposta aparece na hora; os intervalos dos botões chegam logo depois.
 - Curva do esquecimento de cada card no editor; busca nos cards; atalhos (Espaço e 1–4).
 - **Tema** nas Configurações: Automático (segue o aparelho), Claro ou Escuro. Fica salvo no navegador de cada aparelho (`localStorage`, chave `lembra-tema`) e é aplicado por um script curto no `<head>` do `index.html`, antes do CSS, para não piscar o tema errado.
 - Estudo: barra de progresso da sessão, card que vira ao mostrar a resposta e tela "Sessão concluída". Baralhos com barra de progresso (cards já estudados / total).
@@ -39,10 +39,16 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O
     retenção 100% nos cards da matéria em prova e a próxima data limitada a no máximo 1 dia. O limite
     é necessário porque, mesmo em 100%, o FSRS separa Difícil/Bom/Fácil em 1/2/3 dias (ordem garantida
     em `_review_plan`). Estabilidade e dificuldade continuam sendo atualizadas normalmente.
+  - **Ao ligar** (criar já ligado, ligar no editor ou dar uma data nova a um modo que tinha vencido),
+    os cards em revisão da matéria marcados para depois de hoje são antecipados para agora
+    (`pull_forward_for_exam()`, na mesma transação): entram na fila e nos contadores de hoje. Só o `due`
+    muda; cards novos e em aprendizado, estabilidade, dificuldade, reps e histórico ficam como estão.
+    Se o modo já estava ativo (só mudou nome, cor ou data), não antecipa de novo. A API devolve
+    `pulledForward` e a tela avisa "Modo prova ligado: N cards voltam hoje".
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- 38 testes automáticos (`pytest`) passando.
+- 42 testes automáticos (`pytest`) passando.
 
 ## Identidade visual
 
