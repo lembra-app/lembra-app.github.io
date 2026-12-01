@@ -1,7 +1,8 @@
 # Lembra — flashcards com revisão espaçada
 
-Backend **FastAPI + SQLite**, tela em HTML/JS puro (sem build). Cada pessoa tem sua conta; os dados
-ficam em `data/` (banco `lembra.db` + imagens em `data/media/`).
+Backend **FastAPI + SQLite**, tela em HTML/JS puro (sem build). Um único banco (`data/lembra.db`) guarda
+todas as contas: cada linha tem um `user_id` e toda consulta filtra por ele. As imagens ficam em
+`data/media/`, com o dono registrado na tabela `images`.
 
 Estrutura: **Matéria → Baralho → Card** (texto + até 6 imagens por lado). A revisão usa FSRS-4.5
 (curva do esquecimento), calculada em `app/scheduler.py`.
@@ -16,8 +17,13 @@ bash dev.sh
 Abra http://localhost:8000. Mexeu em `static/` (a tela)? A página recarrega sozinha. Mexeu em `app/`
 (o servidor)? Ele reinicia e a página recarrega. Para parar: `Ctrl+C`.
 
+Por padrão o servidor só aceita conexões deste Mac. Para testar no iPhone ou mostrar para outra pessoa
+na mesma rede: `bash dev.sh --lan` (com o login desligado, qualquer um na rede vê e apaga os dados —
+use só em rede de confiança).
+
 **Modo teste (padrão agora):** sem tela de login, tudo usa uma conta local. Para ligar o login:
-`LEMBRA_AUTH=1 bash dev.sh`.
+`LEMBRA_AUTH=1 bash dev.sh`. A **primeira conta criada** depois de ligar o login herda tudo o que foi
+feito no modo teste (matérias, cards, histórico, imagens e configurações); as próximas começam vazias.
 
 ## Rodar sem recarga (Mac/Linux)
 
@@ -29,8 +35,8 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Abra http://localhost:8000 e crie a conta. No iPhone (mesmo Wi-Fi): `http://<IP-do-Mac>:8000`
-(Safari → Compartilhar → Adicionar à Tela de Início).
+Abra http://localhost:8000 (no modo teste não precisa de conta; com `LEMBRA_AUTH=1`, crie a conta).
+No iPhone (mesmo Wi-Fi): `http://<IP-do-Mac>:8000` (Safari → Compartilhar → Adicionar à Tela de Início).
 
 ## Configuração (variáveis de ambiente, todas opcionais)
 
@@ -46,20 +52,28 @@ Abra http://localhost:8000 e crie a conta. No iPhone (mesmo Wi-Fi): `http://<IP-
 
 - Ponha atrás de HTTPS (Caddy, Nginx ou o proxy do provedor) e use `LEMBRA_COOKIE_SECURE=1`.
 - Rode com mais de um processo só se trocar o limitador de tentativas de login (hoje é em memória).
-- **Backup:** copie a pasta `data/` inteira. Com o servidor ligado, prefira
-  `sqlite3 data/lembra.db ".backup backup.db"` para o banco e copie `data/media/` junto.
+- **Backup:** `bash backup.sh` copia o banco (de forma consistente, mesmo com o servidor ligado) e as
+  imagens para `backups/AAAA-MM-DD_HHMMSS/` e guarda os 14 mais recentes. Leve essa pasta para outro
+  lugar de vez em quando (pendrive, iCloud, Drive).
+
+## Banco de dados e mudanças futuras
+
+O esquema tem versão (`PRAGMA user_version`). Para mudar o banco (coluna nova, tabela nova), **não edite
+o `SCHEMA`**: acrescente uma função em `MIGRATIONS` em `app/db.py`. Ela roda sozinha na próxima vez que o
+servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ## Testes
 
 ```bash
 pip install -r requirements-dev.txt
-pytest
+pytest          # 27 testes
 ```
 
 ## Mapa do código
 
 - `app/main.py` — API, login por sessão (cookie HttpOnly), upload e entrega de imagens
 - `app/scheduler.py` — FSRS-4.5 (estabilidade, dificuldade, curva do esquecimento)
-- `app/db.py` — esquema SQLite e conexões
+- `app/db.py` — esquema SQLite, migrações e conexões
 - `static/index.html` — a tela inteira
 - `prototype/index.html` — versão antiga, 100% no navegador, sem servidor
+- `dev.sh` — servidor de desenvolvimento · `backup.sh` — backup dos dados

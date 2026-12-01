@@ -20,10 +20,12 @@ import secrets
 import sqlite3
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -96,16 +98,33 @@ def _throttled(key: tuple[str, str]) -> bool:
 
 
 def ensure_local_user(conn: sqlite3.Connection) -> None:
-    """Modo teste: cria (uma vez) o usuário local, que não consegue fazer login."""
+    """Cria (uma vez, na inicialização) o usuário local do modo teste, que não consegue fazer login."""
     conn.execute("INSERT OR IGNORE INTO users (id,email,pw_salt,pw_hash,created) VALUES (?,?,?,?,?)",
                  (LOCAL_USER["id"], LOCAL_USER["email"], b"\0" * 16, b"\0" * 32, now_ms()))
     conn.execute("INSERT OR IGNORE INTO settings (user_id) VALUES (?)", (LOCAL_USER["id"],))
     conn.commit()
 
 
+with closing(db.connect()) as _conn:
+    ensure_local_user(_conn)
+
+LOCAL_TABLES = ("subjects", "decks", "cards", "revlog", "images")
+
+
+def claim_local_data(conn: sqlite3.Connection, uid: str) -> None:
+    """O primeiro cadastro real herda o que foi criado no modo teste (senão esses dados ficariam
+    presos no usuário local, que não faz login)."""
+    for table in LOCAL_TABLES:
+        conn.execute(f"UPDATE {table} SET user_id=? WHERE user_id=?", (uid, LOCAL_USER["id"]))
+    row = conn.execute("SELECT new_per_day, retention FROM settings WHERE user_id=?",
+                       (LOCAL_USER["id"],)).fetchone()
+    if row:
+        conn.execute("UPDATE settings SET new_per_day=?, retention=? WHERE user_id=?",
+                     (row["new_per_day"], row["retention"], uid))
+
+
 def current_user(request: Request, conn: sqlite3.Connection = Depends(db.get_conn)) -> dict:
     if not AUTH_REQUIRED:
-        ensure_local_user(conn)
         return dict(LOCAL_USER)
     token = request.cookies.get(COOKIE)
     if not token:
@@ -150,12 +169,16 @@ def register(body: Credentials, request: Request, resp: Response, conn: Conn):
         raise HTTPException(422, "A senha precisa ter pelo menos 8 caracteres.")
     salt = secrets.token_bytes(16)
     uid = new_id()
+    first_real_user = conn.execute(
+        "SELECT COUNT(*) FROM users WHERE id<>?", (LOCAL_USER["id"],)).fetchone()[0] == 0
     try:
         conn.execute("INSERT INTO users (id,email,pw_salt,pw_hash,created) VALUES (?,?,?,?,?)",
                      (uid, email, salt, hash_pw(body.password, salt), now_ms()))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Já existe uma conta com esse e-mail.")
     conn.execute("INSERT INTO settings (user_id) VALUES (?)", (uid,))
+    if first_real_user:
+        claim_local_data(conn, uid)
     conn.commit()
     start_session(request, resp, conn, uid)
     return {"email": email}
@@ -283,17 +306,32 @@ def own_subject(conn: sqlite3.Connection, user_id: str, sid: str) -> sqlite3.Row
     return row
 
 
+def image_ids(*sides: list[str]) -> set[str]:
+    return {url.rsplit("/", 1)[-1] for imgs in sides for url in imgs}
+
+
+def check_images(conn: sqlite3.Connection, user_id: str, ids: set[str]) -> None:
+    """Um card só pode usar imagens que o próprio usuário enviou."""
+    for iid in ids:
+        if not conn.execute("SELECT 1 FROM images WHERE id=? AND user_id=?", (iid, user_id)).fetchone():
+            raise HTTPException(422, "Imagem não encontrada. Envie de novo.")
+
+
+def link_images(conn: sqlite3.Connection, card_id: str, ids: set[str]) -> None:
+    conn.execute("DELETE FROM card_images WHERE card_id=?", (card_id,))
+    for iid in ids:
+        conn.execute("INSERT INTO card_images (card_id, image_id) VALUES (?,?)", (card_id, iid))
+
+
 def gc_images(conn: sqlite3.Connection, user_id: str) -> None:
     """Apaga imagens que nenhum card usa mais (com 1h de folga para uploads em edição)."""
-    used: set[str] = set()
-    for r in conn.execute("SELECT front_imgs, back_imgs FROM cards WHERE user_id=?", (user_id,)):
-        for url in json.loads(r["front_imgs"]) + json.loads(r["back_imgs"]):
-            used.add(url.rsplit("/", 1)[-1])
     cutoff = now_ms() - 3600_000
-    for r in conn.execute("SELECT id FROM images WHERE user_id=? AND created<?", (user_id, cutoff)).fetchall():
-        if r["id"] not in used:
-            conn.execute("DELETE FROM images WHERE id=?", (r["id"],))
-            (db.MEDIA_DIR / f"{r['id']}.jpg").unlink(missing_ok=True)
+    orphans = conn.execute(
+        "SELECT id FROM images WHERE user_id=? AND created<? "
+        "AND id NOT IN (SELECT image_id FROM card_images)", (user_id, cutoff)).fetchall()
+    for r in orphans:
+        conn.execute("DELETE FROM images WHERE id=?", (r["id"],))
+        (db.MEDIA_DIR / f"{r['id']}.jpg").unlink(missing_ok=True)
     conn.commit()
 
 
@@ -382,12 +420,15 @@ def delete_deck(did: str, user: User, conn: Conn):
 @app.post("/api/cards")
 def create_card(body: CardIn, user: User, conn: Conn):
     own_deck(conn, user["id"], body.deckId)
+    ids = image_ids(body.front.imgs, body.back.imgs)
+    check_images(conn, user["id"], ids)
     cid, now = new_id(), now_ms()
     conn.execute(
         "INSERT INTO cards (id,user_id,deck_id,front_t,front_imgs,back_t,back_imgs,state,due,last,s,d,reps,lapses,created) "
         "VALUES (?,?,?,?,?,?,?,'new',?,0,0,0,0,0,?)",
         (cid, user["id"], body.deckId, body.front.t.strip(), json.dumps(body.front.imgs),
          body.back.t.strip(), json.dumps(body.back.imgs), now, now))
+    link_images(conn, cid, ids)
     conn.commit()
     return card_out(own_card(conn, user["id"], cid))
 
@@ -396,10 +437,15 @@ def create_card(body: CardIn, user: User, conn: Conn):
 def update_card(cid: str, body: CardIn, user: User, conn: Conn):
     own_card(conn, user["id"], cid)
     own_deck(conn, user["id"], body.deckId)
+    ids = image_ids(body.front.imgs, body.back.imgs)
+    check_images(conn, user["id"], ids)
     conn.execute(
         "UPDATE cards SET deck_id=?, front_t=?, front_imgs=?, back_t=?, back_imgs=? WHERE id=?",
         (body.deckId, body.front.t.strip(), json.dumps(body.front.imgs),
          body.back.t.strip(), json.dumps(body.back.imgs), cid))
+    # mover o card de baralho leva o histórico junto (a contagem de "novos de hoje" é por baralho)
+    conn.execute("UPDATE revlog SET deck_id=? WHERE card_id=?", (body.deckId, cid))
+    link_images(conn, cid, ids)
     conn.commit()
     gc_images(conn, user["id"])
     return card_out(own_card(conn, user["id"], cid))
@@ -449,11 +495,17 @@ async def upload_image(request: Request, user: User, conn: Conn):
         raise HTTPException(413, "Imagem grande demais.")
     if not data.startswith(b"\xff\xd8\xff"):
         raise HTTPException(415, "Envie a imagem em JPEG.")
+    iid = await run_in_threadpool(_save_image, conn, user["id"], data)
+    return {"url": f"/media/{iid}"}
+
+
+def _save_image(conn: sqlite3.Connection, user_id: str, data: bytes) -> str:
+    """Grava no disco e no banco fora do loop assíncrono, para um upload não travar as outras telas."""
     iid = new_id()
     (db.MEDIA_DIR / f"{iid}.jpg").write_bytes(data)
-    conn.execute("INSERT INTO images (id,user_id,created) VALUES (?,?,?)", (iid, user["id"], now_ms()))
+    conn.execute("INSERT INTO images (id,user_id,created) VALUES (?,?,?)", (iid, user_id, now_ms()))
     conn.commit()
-    return {"url": f"/media/{iid}"}
+    return iid
 
 
 @app.get("/media/{iid}")

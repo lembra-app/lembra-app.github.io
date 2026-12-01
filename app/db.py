@@ -1,6 +1,7 @@
-"""SQLite: conexão por requisição e criação do esquema."""
+"""SQLite: conexão por requisição, criação do esquema e migrações."""
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,8 @@ DATA_DIR = Path(os.environ.get("LEMBRA_DATA", Path(__file__).resolve().parent.pa
 DB_PATH = DATA_DIR / "lembra.db"
 MEDIA_DIR = DATA_DIR / "media"
 
+# Esquema da versão 1. Bancos novos e antigos começam daqui; mudanças futuras entram em MIGRATIONS
+# (nunca edite o SCHEMA: quem já tem banco não passaria pela mudança).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -79,6 +82,38 @@ CREATE TABLE IF NOT EXISTS images (
 """
 
 
+def _m2_card_images(conn: sqlite3.Connection) -> None:
+    """v2: liga cada card às imagens que usa, para limpar imagens órfãs sem ler todos os cards."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS card_images ("
+        " card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,"
+        " image_id TEXT NOT NULL,"
+        " PRIMARY KEY (card_id, image_id))")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_card_images_img ON card_images(image_id)")
+    for r in conn.execute("SELECT id, front_imgs, back_imgs FROM cards").fetchall():
+        for url in json.loads(r["front_imgs"]) + json.loads(r["back_imgs"]):
+            conn.execute("INSERT OR IGNORE INTO card_images (card_id, image_id) VALUES (?,?)",
+                         (r["id"], url.rsplit("/", 1)[-1]))
+
+
+# MIGRATIONS[0] leva a versão 1 para a 2, MIGRATIONS[1] a 2 para a 3, e assim por diante.
+# Cada uma precisa poder rodar de novo sem estragar nada (IF NOT EXISTS, INSERT OR IGNORE...).
+MIGRATIONS = [_m2_card_images]
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Aplica as migrações que faltam. Banco sem versão (criado antes das migrações) é a v1."""
+    ver = schema_version(conn) or 1
+    for target, fn in enumerate(MIGRATIONS[ver - 1:], start=ver + 1):
+        fn(conn)
+        conn.execute(f"PRAGMA user_version={target}")
+        conn.commit()
+
+
 def connect() -> sqlite3.Connection:
     # uma conexão por requisição, usada em sequência; o endpoint async de upload roda em outra thread
     conn = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
@@ -95,6 +130,7 @@ def init_db() -> None:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
         conn.commit()
+        migrate(conn)
     finally:
         conn.close()
 

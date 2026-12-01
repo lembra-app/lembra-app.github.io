@@ -124,7 +124,6 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-off
 <script>
 (()=>{'use strict';
 
-/*SCHED-START*/
 // O agendamento (FSRS) roda no servidor. Aqui só a curva, para mostrar a % de lembrança.
 const DAY=864e5, MIN=6e4;
 const DECAY=-0.5, FACTOR=19/81;
@@ -283,6 +282,11 @@ function openCardEditor(deckId,card){
   const blank=()=>({front:{t:'',imgs:[]},back:{t:'',imgs:[]}});
   const m=card?{front:{t:card.front.t||'',imgs:[...(card.front.imgs||[])]},back:{t:card.back.t||'',imgs:[...(card.back.imgs||[])]}}:blank();
   let focus='front';
+  // ao editar, dá pra mover o card para outro baralho (de qualquer matéria)
+  const deckPicker=isNew?'':`<div class="field" style="margin-top:14px"><label class="lb">Baralho</label><select data-deck>${S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(s=>{
+    const ds=S.decks.filter(d=>d.subjectId===s.id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+    return ds.length?`<optgroup label="${esc(s.name)}">${ds.map(d=>`<option value="${esc(d.id)}"${d.id===card.deckId?' selected':''}>${esc(d.name)}</option>`).join('')}</optgroup>`:'';
+  }).join('')}</select></div>`;
   const field=(k,label,ph)=>`<div class="field"><label class="lb">${label}</label>
     <textarea rows="3" data-t="${k}" placeholder="${ph}"></textarea>
     <div class="thumbs" data-th="${k}"></div>
@@ -291,6 +295,7 @@ function openCardEditor(deckId,card){
     ${field('front','Frente (pergunta)','O que você quer lembrar?')}
     ${field('back','Verso (resposta)','A resposta')}
     <p class="hint">No computador, dá pra colar um print (Ctrl+V) direto aqui.</p>
+    ${deckPicker}
     ${card&&card.state==='review'?curveBlock(card):''}
     <p class="err"></p>
     <div class="row end">${!isNew?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="cancel">Cancelar</button>${isNew?'<button class="btn" data-x="more">Salvar e novo</button>':''}<button class="btn primary" data-x="save">Salvar</button></div>`,{wide:true});
@@ -317,11 +322,14 @@ function openCardEditor(deckId,card){
     if(!m.front.t&&!m.front.imgs.length){$('.err',o).textContent='A frente precisa de texto ou imagem.';return false;}
     if(!m.back.t&&!m.back.imgs.length){$('.err',o).textContent='O verso precisa de texto ou imagem.';return false;}
     const side=s=>({t:s.t,imgs:[...s.imgs]});
-    const body={deckId:isNew?deckId:card.deckId,front:side(m.front),back:side(m.back)};
+    const sel=$('[data-deck]',o);
+    const body={deckId:isNew?deckId:(sel&&sel.value)||card.deckId,front:side(m.front),back:side(m.back)};
+    const moved=!isNew&&body.deckId!==card.deckId;
     try{
       if(isNew)S.cards.push(await api('POST','/api/cards',body));
       else Object.assign(card,await api('PUT','/api/cards/'+card.id,body));
     }catch(err){if(err.message!=='auth')$('.err',o).textContent=err.message;return false;}
+    if(moved){S.revlog.forEach(r=>{if(r.cardId===card.id)r.deckId=body.deckId;});toast('Card movido de baralho');}
     return true;
   };
   o.addEventListener('click',async e=>{
@@ -488,9 +496,13 @@ async function rate(g){
 }
 async function showAnswer(){
   if(study.showing||!study.cardId||study.busy)return;
-  study.busy=true;
-  try{study.pv=await api('GET','/api/cards/'+study.cardId+'/preview');study.showing=true;render();}
-  finally{study.busy=false;}
+  const id=study.cardId;
+  // mostra a resposta na hora; os intervalos dos botões chegam logo depois (até lá, "…")
+  study.showing=true;study.pv=null;render();
+  try{
+    const pv=await api('GET','/api/cards/'+id+'/preview');
+    if(study.cardId===id&&study.showing){study.pv=pv;render();}
+  }catch(e){/* sem prévia, os botões continuam funcionando */}
 }
 
 // ---------- eventos ----------

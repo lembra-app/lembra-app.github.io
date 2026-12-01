@@ -268,3 +268,115 @@ def test_static_version_changes_when_a_file_changes(tmp_path, monkeypatch):
     v1 = main._static_version()
     os.utime(tmp_path / "index.html", ns=(10**18, 10**18 + 5))
     assert main._static_version() != v1
+
+
+# ---------- migrações do banco ----------
+def test_fresh_database_is_at_latest_version():
+    con = sqlite3.connect(db.DB_PATH)
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 1 + len(db.MIGRATIONS)
+    assert con.execute("SELECT name FROM sqlite_master WHERE name='card_images'").fetchone()
+    con.close()
+
+
+def test_old_database_without_version_is_migrated(tmp_path):
+    """Banco criado antes das migrações (v1, sem card_images) sobe de versão e não perde nada."""
+    path = tmp_path / "antigo.db"
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.executescript(db.SCHEMA)  # esquema v1; user_version continua 0
+    con.execute("INSERT INTO users VALUES ('u','a@b.com',x'00',x'00',1)")
+    con.execute("INSERT INTO subjects VALUES ('s','u','Anatomia','#2f9e6a',1)")
+    con.execute("INSERT INTO decks VALUES ('d','u','s','Nervos',1)")
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    con.execute("INSERT INTO cards (id,user_id,deck_id,front_t,front_imgs,back_t,back_imgs,due,created) "
+                "VALUES ('c','u','d','p',?,'r',?,1,1)", (f'["/media/{a}"]', f'["/media/{b}","/media/{a}"]'))
+    con.commit()
+    assert db.schema_version(con) == 0
+    db.migrate(con)
+    assert db.schema_version(con) == 1 + len(db.MIGRATIONS)
+    links = {r[0] for r in con.execute("SELECT image_id FROM card_images WHERE card_id='c'")}
+    assert links == {a, b}
+    db.migrate(con)  # rodar de novo não muda nada nem duplica
+    assert con.execute("SELECT COUNT(*) FROM card_images").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM cards").fetchone()[0] == 1
+    con.close()
+
+
+# ---------- dados do modo teste ----------
+def test_first_account_inherits_local_mode_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "lembra.db")
+    monkeypatch.setattr(db, "MEDIA_DIR", tmp_path / "media")
+    db.init_db()
+    with db.connect() as con:
+        main.ensure_local_user(con)
+
+    monkeypatch.setattr(main, "AUTH_REQUIRED", False)
+    local = TestClient(app)
+    s, d = make_deck(local)
+    url = upload(local).json()["url"]
+    card = local.post("/api/cards", json=card_body(d["id"], "Feita no modo teste", fi=[url])).json()
+    local.post(f"/api/cards/{card['id']}/review", json={"rating": 3})
+    local.put("/api/settings", json={"newPerDay": 7, "retention": 0.85})
+
+    monkeypatch.setattr(main, "AUTH_REQUIRED", True)
+    lisi, _ = new_client()  # primeira conta real
+    st = lisi.get("/api/state").json()
+    assert [x["name"] for x in st["subjects"]] == ["Anatomia"]
+    assert [x["front"]["t"] for x in st["cards"]] == ["Feita no modo teste"]
+    assert len(st["revlog"]) == 1
+    assert st["settings"] == {"newPerDay": 7, "retention": 0.85}
+    assert lisi.get(url).status_code == 200  # a imagem também veio junto
+
+    other, _ = new_client()  # a segunda conta não herda nada
+    assert other.get("/api/state").json()["cards"] == []
+
+
+def test_local_mode_requests_do_not_write_user_rows(monkeypatch):
+    monkeypatch.setattr(main, "AUTH_REQUIRED", False)
+
+    def boom(conn):
+        raise AssertionError("ensure_local_user não pode rodar a cada requisição")
+
+    monkeypatch.setattr(main, "ensure_local_user", boom)
+    c = TestClient(app)
+    assert c.get("/api/state").status_code == 200
+    assert c.get("/api/me").status_code == 200
+
+
+# ---------- imagens e baralhos ----------
+def test_card_cannot_use_someone_elses_image():
+    a, _ = new_client()
+    b, _ = new_client()
+    url = upload(a).json()["url"]
+    s, d = make_deck(b)
+    assert b.post("/api/cards", json=card_body(d["id"], fi=[url])).status_code == 422
+    ghost = f"/media/{uuid.uuid4()}"  # formato válido, mas nunca enviada
+    assert b.post("/api/cards", json=card_body(d["id"], fi=[ghost])).status_code == 422
+    assert b.get("/api/state").json()["cards"] == []
+
+
+def test_deleting_card_frees_its_images():
+    a, _ = new_client()
+    s, d = make_deck(a)
+    url = upload(a).json()["url"]
+    card = a.post("/api/cards", json=card_body(d["id"], fi=[url])).json()
+    con = sqlite3.connect(db.DB_PATH)
+    con.execute("UPDATE images SET created=created-7200000")
+    con.commit()
+    assert a.delete(f"/api/cards/{card['id']}").status_code == 204
+    assert con.execute("SELECT COUNT(*) FROM card_images WHERE card_id=?", (card["id"],)).fetchone()[0] == 0
+    con.close()
+    assert a.get(url).status_code == 404
+
+
+def test_move_card_to_another_deck_moves_its_history():
+    c, _ = new_client()
+    s, d1 = make_deck(c)
+    d2 = c.post("/api/decks", json={"subjectId": s["id"], "name": "Vasos"}).json()
+    card = c.post("/api/cards", json=card_body(d1["id"])).json()
+    c.post(f"/api/cards/{card['id']}/review", json={"rating": 3})
+    moved = c.put(f"/api/cards/{card['id']}", json=card_body(d2["id"], "Nova", "Resp")).json()
+    assert moved["deckId"] == d2["id"] and moved["reps"] == 1 and moved["state"] == "review"
+    st = c.get("/api/state").json()
+    assert [r["deckId"] for r in st["revlog"]] == [d2["id"]]
