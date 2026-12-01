@@ -1,8 +1,9 @@
 {
+  "name": "lembra",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/js"
+    "test": "node --test tests/js/*.test.mjs"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.0.0"

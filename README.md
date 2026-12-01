@@ -69,8 +69,13 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 43 testes
+pytest              # 43 testes do backend Python
+bash test-js.sh     # 18 testes em JS (FSRS e o "servidor local" do navegador)
 ```
+
+O `test-js.sh` usa o Node que fica em `.node/` (fora do git) e instala o `fake-indexeddb` na primeira vez,
+com o cache do npm também dentro da pasta. Se `.node/` não existir, o script explica como baixar a versão
+LTS para Mac Apple Silicon de nodejs.org/dist (conferindo o SHA-256) e extrair ali.
 
 ## Mapa do código
 

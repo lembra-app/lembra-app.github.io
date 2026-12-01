@@ -9,7 +9,7 @@ cd ~/app-lisi
 bash dev.sh          # http://localhost:8000 (só neste Mac) — recarrega sozinho ao salvar arquivos
 bash dev.sh --lan    # também na sua rede, para abrir no iPad/iPhone
 pytest               # testes do backend Python (guardado para sync futura)
-npm install && npm test   # testes em JS (FSRS e "servidor local"); precisa do Node 20+
+bash test-js.sh      # testes em JS (FSRS e "servidor local") com o Node local de .node/
 ```
 
 O `dev.sh` só serve os arquivos da tela; **os dados não passam mais pelo servidor**. O `backup.sh`
@@ -78,7 +78,7 @@ hospedagem estática gratuita).
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- 43 testes Python (`pytest`) passando. 18 testes em JS (`npm test`): passaram no Chrome (com IndexedDB real); ainda não rodaram no Node, que não está instalado neste Mac.
+- 43 testes Python (`pytest`) e 18 testes em JS (`bash test-js.sh`, no Node) passando.
 
 ## Identidade visual
 
@@ -116,6 +116,11 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Decisões
 
+- **Node só para os testes, local:** fica em `.node/` (fora do git), LTS oficial para Mac Apple Silicon
+  baixada de nodejs.org/dist com o SHA-256 conferido no `SHASUMS256.txt` (instalada em 01/12/2026: v26.14.0).
+  O cache do npm também fica em `.node/npm-cache`; nada é gravado fora desta pasta. Para trocar de versão,
+  apague `.node/` e repita (as instruções aparecem ao rodar `bash test-js.sh` sem o Node).
+
 - Stack igual ao app de finanças: FastAPI + SQLite.
 - Dependências com versão fixa em `requirements.txt` (as que já rodavam no Mac). O `dev.sh` só reinstala quando esse arquivo muda.
 - Login desligado por enquanto (modo de teste). Para ligar: `LEMBRA_AUTH=1 bash dev.sh`. Senhas usam PBKDF2 (o `scrypt` não existe no Python 3.9 do Mac, que provavelmente causava o erro do login).
@@ -139,7 +144,8 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `static/local-api.js` — o "servidor local": as rotas `/api/...` com as regras do `app/main.py`
 - `static/store.js` — IndexedDB (banco `lembra`, versões em `UPGRADES`, transações)
 - `static/scheduler.js` — FSRS-4.5 em JS (porte exato do Python)
-- `tests/js/` — testes em JS (`npm test`, com `fake-indexeddb`); `package.json` só para eles
+- `tests/js/` — testes em JS (`node --test`, com `fake-indexeddb`); `package.json` e `package-lock.json` só para eles
+- `test-js.sh` — roda os testes em JS com o Node de `.node/` (instala o `fake-indexeddb` na primeira vez)
 - `app/main.py` — backend Python (guardado para sync futura; hoje só serve os arquivos da tela no `dev.sh`)
 - `app/scheduler.py` — FSRS-4.5 (Python)
 - `app/db.py` — esquema SQLite e migrações
