@@ -34,7 +34,8 @@ navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (feito). O passo 2 (PWA, 
 - `static/scheduler.js` é o porte **exato** do `app/scheduler.py`: mudou um, mude o outro e rode os
   testes dos dois lados.
 - `static/store.js` abre o banco com versão; para mudar a estrutura, acrescente uma função em `UPGRADES`
-  (como as `MIGRATIONS` do Python). Stores: subjects, decks, cards, revlog, images (Blob), settings, meta.
+  (como as `MIGRATIONS` do Python). Stores: subjects, decks, cards, revlog, images (Blob), settings, meta e, desde a
+  versão 3 do banco, trash e trash_data (lixeira, passo 8).
 - Imagens: a tela redimensiona para no máximo 1600px (JPEG ~0.85; PNG com transparência continua PNG) e
   grava o **Blob** no IndexedDB. Os cards guardam `/media/<id>` (o mesmo formato do servidor, bom para a
   sync futura); a tela troca por `URL.createObjectURL` com cache e revoga quando a imagem é apagada.
@@ -381,6 +382,82 @@ bash test-e2e.sh --headed              # vendo as janelas
   JS 62/62, pytest 44/44, e2e 8/8.
 - **Capturas:** `design/capturas/estatisticas-*.png` (390 px e iPad, claro e escuro, com dados simulados, vazio e a
   tela inicial com o botão novo).
+
+## Passo 8 (02/12/2026): lixeira (30 dias para desfazer)
+
+Excluir matéria, baralho ou card não apaga mais na hora: vai para a **lixeira** e pode voltar por **30 dias**
+(`TRASH_DAYS` em `static/local-api.js`, a única constante; a tela lê dela).
+
+- **Banco versão 3** (`UPGRADES[2]` em `static/store.js`), com dois stores:
+  - `trash`: só os **metadados** de cada exclusão:
+    `{ id, kind: subject|deck|card, targetId, deletedAt, title, icon, origin { subjectId, subject, deckId, deck },
+    counts { decks, cards }, imageIds[] }`. Índice `deletedAt`;
+  - `trash_data`: o **retrato** completo, com a mesma chave: `{ id, subject, decks[], cards[], revlog[] }`, com os
+    registros inteiros (todo campo presente: `icon`, `examMode`, `examUntil`, `updated`...).
+  - Criar e remover uma entrada mexe nos dois stores na mesma transação. Imagens nunca são copiadas, só citadas
+    por id.
+- **Os dados excluídos saem de verdade** dos stores normais. Filas, agenda, busca, contadores, **estatísticas** e
+  backup não ganharam filtro nenhum: simplesmente não veem o que está na lixeira. Nas estatísticas, as revisões de
+  um item na lixeira somem (o histórico vai junto para o retrato) e voltam ao restaurar.
+- **Excluir** (`DELETE /api/subjects|decks|cards/:id`): uma transação move tudo (matéria → baralhos → cards →
+  histórico) para os dois stores e tira dos normais. Responde 200 com os metadados da entrada (antes era 204),
+  que a tela usa para o "Desfazer".
+- **Rotas da lixeira:**
+  - `GET /api/trash`: lista os metadados (mais recentes primeiro) com `expiresAt` e `imageBytes`, o tamanho
+    aproximado das imagens que só existem por causa da lixeira (soma de `blob.size`, sem ler o conteúdo);
+  - `POST /api/trash/:id/restore`;
+  - `DELETE /api/trash/:id` (apagar de vez);
+  - `DELETE /api/trash` (esvaziar).
+- **Restaurar** devolve os registros exatamente como estavam (gravação `raw`), inclusive o histórico:
+  - matéria = matéria + baralhos + cards; baralho precisa da matéria; card precisa do baralho;
+  - sem o pai: 409 com "Restaure primeiro o baralho “X”." / "Restaure primeiro a matéria “X”."; se o pai foi
+    apagado de vez: "…foi apagado de vez; este card não tem mais para onde voltar.";
+  - card excluído sozinho e depois o baralho: restaurar o baralho não traz o card (ele tem entrada própria);
+  - nunca sobrescreve: se o registro principal já existe (voltou por um backup em "Juntar"), responde 409 "Este
+    item já existe (voltou por um backup). Pode apagar da lixeira." e não mexe em nada; dos registros
+    secundários, só os que faltam voltam.
+- **Imagens:**
+  - a limpeza de órfãs (`gcImages`) considera "em uso" tanto as imagens dos cards vivos quanto as citadas no
+    `imageIds` de qualquer entrada da lixeira (só metadados);
+  - enquanto citada, uma imagem não é apagada e não dispara `onImagesDeleted`, então a URL não é revogada;
+  - ao apagar de vez (uma entrada, esvaziar ou vencer), as imagens daquelas entradas que ninguém mais usa são
+    apagadas na hora, sem a folga de 1 h, e só então a tela é avisada;
+  - editar um card e tirar uma imagem continua apagando a órfã (com a folga de 1 h para envios em andamento).
+- **Validade:** ao abrir o app e a cada hora, `purgeExpiredTrash()` procura pelo índice `deletedAt` as entradas
+  com 30 dias ou mais. Essa checagem abre só o store `trash`; só se houver vencidas ela abre os outros, apaga e
+  limpa as imagens. Aos 29 dias e 23 h o item ainda está lá; aos 30 dias, some.
+- **"Substituir tudo"** (importar backup): cada matéria atual vira uma entrada da lixeira, uma de cada vez com a
+  mesma função das exclusões (`moveToTrash`), e então o backup é gravado. Tudo numa transação: se falhar, nada
+  muda, nem a lixeira. As imagens citadas pela lixeira ficam. O aviso diz "Os dados que estavam aqui ficaram na
+  lixeira por 30 dias" e tem o botão "Ver lixeira". "Juntar" não mudou.
+- **O arquivo de backup NÃO inclui a lixeira.** O formato continua na versão 2. Quem importa um backup em outro
+  aparelho não recebe o que estava na lixeira do primeiro.
+- **O backend Python NÃO tem lixeira** (as exclusões lá continuam apagando em cascata). Decidir quando a
+  sincronização vier.
+- **Tela:**
+  - aviso "Card / Baralho “X” / Matéria “X” foi para a lixeira · Desfazer", com 8 s (pausa com o dedo ou o foco
+    em cima), `role=status`/`aria-live` e botão de 44 px; o aviso ganhou um botão de ação opcional;
+  - as confirmações de exclusão dizem "Vai para a lixeira e fica lá por 30 dias";
+  - `#/lixeira`, aberta pelo botão "Lixeira · N itens · imagens ~X MB" nas Configurações, com ícone do tipo (ou o
+    emoji da matéria), nome, de onde veio, "excluído há N dias · some em N dias", Restaurar, Excluir de vez (com
+    confirmação), Esvaziar lixeira (com confirmação) e estado vazio. Lê só os metadados.
+- **Testes:** `tests/js/trash.test.mjs` (12 testes) cobre:
+  - excluir e restaurar idêntico os três tipos, inclusive histórico, imagens, `icon` e `examMode`, e que eles
+    somem do estado e das estatísticas;
+  - pai ausente, com as mensagens; pai apagado de vez; 409 depois do "Juntar"; secundários existentes mantidos;
+  - imagem citada por duas entradas; órfã ao editar; esvaziar;
+  - validade com `mock.timers` (29 d 23 h e 30 d);
+  - listar, contar e conferir validade com uma entrada de 20.000 cards sem abrir `trash_data` (o teste intercepta
+    `IDBDatabase.transaction` e confere os stores de cada transação);
+  - "Substituir tudo" (e falha no meio sem mudar nada); backup sem a lixeira e v1/v2 importando; upgrade de um
+    banco v2 com dados.
+- **E2E:** o fluxo antigo (apagar card e importar em "Juntar") confere o texto novo e o "Desfazer". Novos fluxos:
+  excluir → Desfazer → excluir → lixeira pelas Configurações → Restaurar; Excluir de vez/Esvaziar com confirmação;
+  "Substituir tudo" pela tela com "Ver lixeira" e o 409. Esse último pegou um bug que os testes JS não pegariam:
+  uma variável `res` escondia o `res` da Promise do modal de importação.
+- **Totais:** JS 74/74, pytest 44/44, e2e 14/14 (56/56 repetindo 4× com 8 processos em paralelo).
+- **Capturas:** `design/capturas/lixeira-*.png` (390 px e iPad, claro e escuro): aviso com Desfazer, lista,
+  vazia e o botão nas Configurações.
 
 ## Backend Python e detalhes locais (movido do README)
 

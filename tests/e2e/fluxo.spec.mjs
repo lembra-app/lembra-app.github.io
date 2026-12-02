@@ -96,8 +96,12 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
   await page.locator('.item.deck', { hasText: 'Nervos' }).click();
   await page.locator('[data-a=del-card]').click();
+  await expect(modal(page)).toContainText('Vai para a lixeira e fica lá por 30 dias');
   await modal(page).locator('[data-x=yes]').click();
   await expect(page.locator('.crow[data-id]')).toHaveCount(0);
+  const aviso = page.locator('.toast.has-act');
+  await expect(aviso).toContainText('Card foi para a lixeira');
+  await expect(aviso.getByRole('button', { name: 'Desfazer' })).toBeVisible();
 
   await abrirConfiguracoes(page);
   await page.locator('#bk-file').setInputFiles(arquivo);
@@ -220,4 +224,99 @@ test('estatísticas: estado vazio antes de estudar e filtro por matéria', async
   await expect(page.locator('#st-subj option')).toHaveCount(2);
   await page.locator('#st-subj').selectOption({ label: 'Anatomia' });
   await expect(page.getByText('Nenhuma revisão nesta matéria ainda.')).toBeVisible();
+});
+
+test('lixeira: excluir, Desfazer, excluir de novo, abrir a lixeira e restaurar', async ({ page }) => {
+  await montarDados(page);
+  const card = page.locator('.crow[data-id]', { hasText: 'Qual nervo inerva o deltoide?' });
+
+  // excluir e desfazer pelo aviso
+  await card.locator('[data-a=del-card]').click();
+  await modal(page).locator('[data-x=yes]').click();
+  await expect(card).toHaveCount(0);
+  const aviso = page.locator('.toast.has-act');
+  await expect(aviso).toHaveAttribute('role', 'status');
+  const desfazer = aviso.getByRole('button', { name: 'Desfazer' });
+  const box = await desfazer.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await desfazer.click();
+  await expect(card).toBeVisible();
+  await expect(page.getByText('Restaurado', { exact: true })).toBeVisible();
+
+  // excluir de novo e restaurar pela tela da lixeira (link nas Configurações)
+  await card.locator('[data-a=del-card]').click();
+  await modal(page).locator('[data-x=yes]').click();
+  await expect(card).toHaveCount(0);
+  await page.goto('#/');
+  await page.locator('[data-a=settings]').click();
+  const link = modal(page).locator('[data-x=trash]');
+  await expect(link).toContainText('Lixeira · 1 item');
+  await link.click();
+  await expect(page.locator('h1')).toHaveText('Lixeira');
+  const item = page.locator('.tr-item');
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('Qual nervo inerva o deltoide?');
+  await expect(item).toContainText('de Anatomia › Nervos');
+  await expect(item).toContainText('excluído hoje · some em 30 dias');
+  await item.getByRole('button', { name: 'Restaurar' }).click();
+  await expect(page.getByText('A lixeira está vazia')).toBeVisible();
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('.item.deck', { hasText: 'Nervos' }).click();
+  await expect(card).toBeVisible();
+});
+
+test('lixeira: excluir de vez e esvaziar pedem confirmação', async ({ page }) => {
+  await montarDados(page);
+  await page.locator('[data-a=del-card]').click();
+  await modal(page).locator('[data-x=yes]').click();
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('[data-a=del-subject]').click();
+  await modal(page).locator('[data-x=yes]').click();
+  await expect(page.locator('.toast.has-act')).toContainText('Matéria “Anatomia” foi para a lixeira');
+  await page.goto('#/lixeira');
+  await expect(page.locator('.tr-item')).toHaveCount(2);
+  await page.locator('.tr-item', { hasText: 'Qual nervo' }).getByRole('button', { name: /Excluir de vez/ }).click();
+  await expect(modal(page)).toContainText('Isso não dá para desfazer');
+  await modal(page).getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.locator('.tr-item')).toHaveCount(2);
+  await page.locator('.tr-item', { hasText: 'Qual nervo' }).getByRole('button', { name: /Excluir de vez/ }).click();
+  await modal(page).getByRole('button', { name: 'Excluir de vez' }).click();
+  await expect(page.locator('.tr-item')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Esvaziar lixeira' }).click();
+  await modal(page).getByRole('button', { name: 'Esvaziar' }).click();
+  await expect(page.getByText('A lixeira está vazia')).toBeVisible();
+});
+
+test('"Substituir tudo" põe os dados de agora na lixeira e avisa', async ({ page }, testInfo) => {
+  await montarDados(page);
+  await abrirConfiguracoes(page);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    modal(page).getByRole('button', { name: 'Exportar backup' }).click(),
+  ]);
+  const arquivo = testInfo.outputPath('backup.lembra');
+  await download.saveAs(arquivo);
+  await modal(page).getByRole('button', { name: 'Fechar' }).click();
+  await page.getByRole('button', { name: 'Nova matéria' }).click();
+  await modal(page).locator('#nm').fill('Só aqui');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+
+  await abrirConfiguracoes(page);
+  await page.locator('#bk-file').setInputFiles(arquivo);
+  await modal(page).locator('input[name=bkmode][value=replace]').check();
+  await modal(page).getByRole('button', { name: 'Importar' }).click();
+  await expect(modal(page)).toContainText('vão para a lixeira e ficam lá por 30 dias');
+  await modal(page).getByRole('button', { name: 'Substituir' }).click();
+  const aviso = page.locator('.toast.has-act');
+  await expect(aviso).toContainText('Os dados que estavam aqui ficaram na lixeira por 30 dias');
+  await expect(page.locator('.item.subj')).toHaveCount(1);
+  await aviso.getByRole('button', { name: 'Ver lixeira' }).click();
+  await expect(page.locator('h1')).toHaveText('Lixeira');
+  await expect(page.locator('.tr-item')).toHaveCount(2);
+  await page.locator('.tr-item', { hasText: 'Só aqui' }).getByRole('button', { name: 'Restaurar' }).click();
+  await expect(page.locator('.tr-item')).toHaveCount(1);
+  await page.locator('.tr-item', { hasText: 'Anatomia' }).getByRole('button', { name: 'Restaurar' }).click();
+  await expect(modal(page)).toContainText('Este item já existe (voltou por um backup). Pode apagar da lixeira.');
 });

@@ -42,6 +42,13 @@ const UPGRADES = [
       };
     }
   },
+  // v3: lixeira. `trash` guarda só os METADADOS de cada exclusão (o que a tela lista, conta e confere a
+  // validade); `trash_data` guarda o retrato completo, com a mesma chave, lido só ao restaurar.
+  (db) => {
+    const trash = db.createObjectStore('trash', { keyPath: 'id' });
+    trash.createIndex('deletedAt', 'deletedAt');
+    db.createObjectStore('trash_data', { keyPath: 'id' });
+  },
 ];
 export const DB_VERSION = UPGRADES.length;
 
@@ -91,6 +98,7 @@ export async function tx(stores, mode, fn) {
     get: (store, key) => req(t.objectStore(store).get(key)),
     all: (store) => req(t.objectStore(store).getAll()),
     byIndex: (store, index, query) => req(t.objectStore(store).index(index).getAll(query)),
+    count: (store, query) => req(t.objectStore(store).count(query)),
     // `updated` é preenchido em toda gravação; `raw` guarda o registro como veio (importação de backup)
     put: (store, value, opts) => req(t.objectStore(store).put(
       isStamped(store) && !(opts && opts.raw) ? { ...value, updated: Date.now() } : value)),

@@ -84,7 +84,7 @@ test('"substituir" apaga o que havia antes', async () => {
   const a = await seed();
   const file = JSON.stringify(await buildBackup());
   await call('POST', '/api/subjects', { name: 'Só aqui' });
-  await call('DELETE', `/api/cards/${a.c2.id}`, undefined, 204);
+  await call('DELETE', `/api/cards/${a.c2.id}`);
   await applyBackup(parseBackup(file).data, 'replace');
   const st = await call('GET', '/api/state');
   assert.deepEqual(st.subjects.map((s) => s.name).sort(), ['Anatomia', 'Direito']);
@@ -123,7 +123,7 @@ test('"juntar": traz o que só existe no backup e mantém o que só existe aqui;
   assert.deepEqual(st.subjects.map((s) => s.name).sort(), ['Anatomia', 'Direito', 'Só do outro aparelho']);
   assert.ok(st.subjects.some((s) => s.id === other.id));
   // excluir aqui e juntar de novo traz de volta (excluir não vale entre aparelhos)
-  await call('DELETE', `/api/subjects/${a.s2.id}`, undefined, 204);
+  await call('DELETE', `/api/subjects/${a.s2.id}`);
   await applyBackup(parseBackup(file).data, 'merge');
   st = await call('GET', '/api/state');
   assert.ok(st.subjects.some((s) => s.id === a.s2.id));
@@ -298,7 +298,7 @@ test('toda gravação preenche `updated`', async () => {
 });
 
 test('upgrade do banco: dados que já existiam ganham `updated` (sem perder nada)', async () => {
-  assert.equal(DB_VERSION, 2);
+  assert.equal(DB_VERSION, 3);
   // banco na versão 1, como estava antes (sem `updated`)
   await new Promise((res, rej) => {
     const r = indexedDB.open(DB_NAME, 1);
@@ -325,6 +325,7 @@ test('upgrade do banco: dados que já existiam ganham `updated` (sem perder nada
   assert.equal((await get('cards', 'c2')).updated, 3000);
   assert.equal((await get('settings', 'local')).updated, 0);
   assert.equal((await get('subjects', 's')).name, 'Velha');
+  assert.deepEqual(await tx(['trash', 'trash_data'], 'readonly', async (t) => [await t.all('trash'), await t.all('trash_data')]), [[], []]);
 });
 
 test('lembrete de backup: só com cards e passados 7 dias; "Depois" esconde por 3 dias', async () => {

@@ -7,7 +7,7 @@
 // Importar nunca deixa o banco pela metade: a validação roda antes e a gravação é uma transação só.
 
 import { tx } from './store.js';
-import { isoDay, validDate, validIcon } from './local-api.js';
+import { isoDay, validDate, validIcon, moveToTrash, TRASH_DAYS } from './local-api.js';
 import { APP_VERSION } from './version.js';
 
 export const FORMAT = 'lembra-backup';
@@ -233,17 +233,24 @@ const PICK = {
  *  - mode 'merge': união por id; se o registro existe dos dois lados, fica o de `updated` maior
  *    (empate: o que já está neste aparelho). Histórico e imagens: só entra o que falta.
  *    Excluir algo num aparelho NÃO exclui no outro.
- *  - mode 'replace': apaga tudo daqui e restaura o arquivo.
- * Tudo numa transação: se algo falhar, nada muda. Devolve um resumo do que aconteceu.
+ *  - mode 'replace': cada matéria daqui vai para a LIXEIRA (uma entrada por matéria, por 30 dias, com
+ *    baralhos, cards e histórico) e o arquivo entra no lugar. As imagens citadas pela lixeira ficam.
+ * Tudo numa transação: se algo falhar, nada muda (nem a lixeira). Devolve um resumo do que aconteceu.
+ * A lixeira nunca entra no arquivo de backup.
  */
 export async function applyBackup(data, mode) {
   if (mode !== 'merge' && mode !== 'replace') throw new Error('Modo de importação desconhecido.');
   const blobs = new Map(data.images.map((im) => [im.id, base64ToBlob(im.base64, im.type)])); // antes da transação
   const now = Date.now();
-  const stats = { added: 0, updated: 0, kept: 0 };
+  const stats = { added: 0, updated: 0, kept: 0, trashed: 0, trashDays: TRASH_DAYS };
 
-  await tx(DATA_STORES, 'readwrite', async (t) => {
-    if (mode === 'replace') for (const s of DATA_STORES) await t.clear(s);
+  await tx([...DATA_STORES, 'trash', 'trash_data'], 'readwrite', async (t) => {
+    if (mode === 'replace') {
+      // uma matéria de cada vez: só os baralhos/cards/histórico dela ficam na memória a cada passo
+      for (const s of await t.all('subjects')) { await moveToTrash(t, 'subject', s, now); stats.trashed++; }
+      // sobras sem matéria (não deveriam existir) e configurações: limpas como antes
+      for (const s of ['decks', 'cards', 'revlog', 'settings']) await t.clear(s);
+    }
 
     for (const store of ['subjects', 'decks', 'cards']) {
       for (const rec of data[store]) {
@@ -267,6 +274,12 @@ export async function applyBackup(data, mode) {
     for (const im of data.images) {
       if (mode === 'merge' && await t.get('images', im.id)) continue;
       await t.put('images', { id: im.id, blob: blobs.get(im.id), type: im.type, created: im.created || now }, { raw: true });
+    }
+
+    if (mode === 'replace') {
+      const keep = new Set(data.images.map((im) => im.id));
+      for (const e of await t.all('trash')) for (const id of e.imageIds || []) keep.add(id);
+      for (const im of await t.all('images')) if (!keep.has(im.id)) await t.del('images', im.id);
     }
 
     // o histórico acompanha o baralho em que o card ficou (um card pode ter sido movido de um lado só)

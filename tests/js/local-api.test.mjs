@@ -23,7 +23,7 @@ async function call(method, path, body, status = 200) {
 const post = (p, b, s) => call('POST', p, b, s);
 const put = (p, b, s) => call('PUT', p, b, s);
 const get = (p, s) => call('GET', p, undefined, s);
-const del = (p, s = 204) => call('DELETE', p, undefined, s);
+const del = (p, s = 200) => call('DELETE', p, undefined, s);
 
 const card = (deckId, front = 'Pergunta', back = 'Resposta', fi = [], bi = []) =>
   ({ deckId, front: { t: front, imgs: fi }, back: { t: back, imgs: bi } });
@@ -162,7 +162,7 @@ test('mover card de baralho leva o histórico junto', async () => {
   assert.deepEqual((await get('/api/state')).revlog.map(r => r.deckId), [d2.id]);
 });
 
-test('excluir matéria apaga baralhos, cards, histórico e imagens órfãs', async () => {
+test('excluir matéria tira baralhos, cards e histórico dos dados; imagens ficam até apagar da lixeira', async () => {
   const { s, d } = await makeDeck();
   const { url } = await post('/api/images', jpeg());
   const c = await post('/api/cards', card(d.id, 'com imagem', 'r', [url]));
@@ -171,13 +171,16 @@ test('excluir matéria apaga baralhos, cards, histórico e imagens órfãs', asy
   await patch('images', iid, { created: Date.now() - 2 * 3_600_000 }); // passou a folga de 1h
   const gone = [];
   const off = onImagesDeleted(ids => gone.push(...ids));
-  await del(`/api/subjects/${s.id}`);
-  off();
+  const entry = await del(`/api/subjects/${s.id}`);
   const st = await get('/api/state');
   assert.deepEqual([st.subjects, st.decks, st.cards, st.revlog], [[], [], [], []]);
+  assert.equal(await tx(['revlog'], 'readonly', t => t.all('revlog')).then(x => x.length), 0);
+  assert.ok(await row('images', iid), 'a imagem fica enquanto a lixeira a cita');
+  assert.deepEqual(gone, []);
+  await del(`/api/trash/${entry.id}`, 204); // apagar de vez libera a imagem
+  off();
   assert.equal(await row('images', iid), undefined);
   assert.deepEqual(gone, [iid]);
-  assert.equal(await tx(['revlog'], 'readonly', t => t.all('revlog')).then(x => x.length), 0);
 });
 
 test('imagens: até 6 por lado, só JPEG/PNG, só imagens que existem', async () => {
@@ -193,12 +196,14 @@ test('imagens: até 6 por lado, só JPEG/PNG, só imagens que existem', async ()
   await post('/api/cards', card(d.id, 'x', 'y', ['https://evil.example/x.jpg']), 422);
 });
 
-test('excluir card libera as imagens dele (depois da folga de 1h)', async () => {
+test('excluir card e apagar da lixeira libera as imagens dele', async () => {
   const { d } = await makeDeck();
   const { url } = await post('/api/images', jpeg());
   const iid = url.split('/').pop();
   const c = await post('/api/cards', card(d.id, 'x', 'y', [url]));
   await patch('images', iid, { created: Date.now() - 2 * 3_600_000 });
-  await del(`/api/cards/${c.id}`);
+  const entry = await del(`/api/cards/${c.id}`);
+  assert.ok(await row('images', iid));
+  await del(`/api/trash/${entry.id}`, 204);
   assert.equal(await row('images', iid), undefined);
 });

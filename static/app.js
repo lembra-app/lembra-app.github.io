@@ -15,6 +15,7 @@ const ICONS={
   search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   image:'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  restore:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   chart:'<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
   calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
@@ -138,7 +139,23 @@ function askConfirm(msg,ok='Excluir'){return new Promise(res=>{
   o.onClose=()=>res(false);
   o.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b)return;if(b.dataset.x==='yes'){o.onClose=null;res(true);o.close();}else o.close();});
 })}
-function toast(msg){const t=document.createElement('div');t.className='toast';t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),1800)}
+// aviso curto; com {action,onAction} ganha um botão (ex.: "Desfazer") e fica 8 s (pausa com o foco ou o dedo em cima)
+function toast(msg,{action,onAction,ms}={}){
+  document.querySelectorAll('.toast.has-act').forEach(x=>x.remove()); // um aviso com ação por vez
+  const t=document.createElement('div');t.className='toast'+(action?' has-act':'');
+  t.setAttribute('role','status');t.setAttribute('aria-live','polite');
+  const span=document.createElement('span');span.textContent=msg;t.appendChild(span);
+  let timer=0;const close=()=>{clearTimeout(timer);t.remove();};
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(close,ms||(action?8000:1800));};
+  if(action){
+    const b=document.createElement('button');b.type='button';b.className='toast-act';b.textContent=action;
+    b.addEventListener('click',async()=>{b.disabled=true;close();await onAction();});
+    t.appendChild(b);
+    t.addEventListener('pointerenter',()=>clearTimeout(timer));t.addEventListener('pointerleave',arm);
+    t.addEventListener('focusin',()=>clearTimeout(timer));t.addEventListener('focusout',arm);
+  }
+  document.body.appendChild(t);arm();return t;
+}
 // data local "AAAA-MM-DD" e "DD/MM"
 const isoDay=(t=Date.now())=>{const d=new Date(t);return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());};
 const ddmm=iso=>iso?iso.slice(8,10)+'/'+iso.slice(5,7):'';
@@ -344,24 +361,35 @@ function openCardEditor(deckId,card){
 
 // ---------- excluir (sempre pede confirmação) ----------
 const plural=(n,um,varios)=>`${n} ${n===1?um:varios}`;
+const trashDays=async()=>(await local).TRASH_DAYS;
+const trashNote=async()=>`Vai para a lixeira e fica lá por ${await trashDays()} dias: dá para restaurar até lá.`;
+const short=(t,n=40)=>t.length>n?t.slice(0,n-1)+'…':t;
+// aviso "X foi para a lixeira · Desfazer"; Desfazer restaura na hora
+function trashedToast(label,entry){
+  toast(`${label} foi para a lixeira`,{action:'Desfazer',onAction:async()=>{
+    try{await api('POST','/api/trash/'+encodeURIComponent(entry.id)+'/restore');}
+    catch(e){await infoModal('Não deu para desfazer',e.message);return;}
+    await loadState();trash.data=null;render();toast('Restaurado');
+  }});
+}
 async function removeSubject(s){
   const ds=S.decks.filter(d=>d.subjectId===s.id),n=scopeCards({t:'m',id:s.id}).length;
-  if(!await askConfirm(`Excluir a matéria “${esc(s.name)}” com ${plural(ds.length,'baralho','baralhos')} e ${plural(n,'card','cards')}? Não dá pra desfazer.`))return false;
-  await api('DELETE','/api/subjects/'+s.id);deleteSubject(s.id);toast('Matéria excluída');return true;
+  if(!await askConfirm(`Excluir a matéria “${esc(s.name)}” com ${plural(ds.length,'baralho','baralhos')} e ${plural(n,'card','cards')}? ${await trashNote()}`))return false;
+  const e=await api('DELETE','/api/subjects/'+encodeURIComponent(s.id));deleteSubject(s.id);trashedToast(`Matéria “${short(s.name)}”`,e);return true;
 }
 async function removeDeck(d){
   const n=scopeCards({t:'d',id:d.id}).length;
-  if(!await askConfirm(`Excluir o baralho “${esc(d.name)}” e ${n===1?'seu card':`seus ${n} cards`}? Não dá pra desfazer.`))return false;
-  const sid=d.subjectId;await api('DELETE','/api/decks/'+d.id);deleteDeck(d.id);toast('Baralho excluído');
+  if(!await askConfirm(`Excluir o baralho “${esc(d.name)}” e ${n===1?'seu card':`seus ${n} cards`}? ${await trashNote()}`))return false;
+  const sid=d.subjectId,e=await api('DELETE','/api/decks/'+encodeURIComponent(d.id));deleteDeck(d.id);trashedToast(`Baralho “${short(d.name)}”`,e);
   if(location.hash==='#/m/'+sid)render();else location.hash='#/m/'+sid;
   return true;
 }
 async function removeCard(card){
-  if(!await askConfirm('Excluir este card? Não dá pra desfazer.'))return false;
-  await api('DELETE','/api/cards/'+card.id);
+  if(!await askConfirm(`Excluir este card? ${await trashNote()}`))return false;
+  const e=await api('DELETE','/api/cards/'+encodeURIComponent(card.id));
   S.cards=S.cards.filter(c=>c.id!==card.id);
   S.revlog=S.revlog.filter(r=>r.cardId!==card.id);
-  toast('Card excluído');render();return true;
+  trashedToast('Card',e);render();return true;
 }
 
 // ---------- tema (só neste aparelho) ----------
@@ -425,10 +453,11 @@ function importBackupFlow(parsed,settingsModal){return new Promise(res=>{
     const b=e.target.closest('[data-x]');if(!b)return;
     if(b.dataset.x!=='ok'){o.close();return;}
     const mode=o.querySelector('input[name=bkmode]:checked').value;
-    if(mode==='replace'&&!await askConfirm('<b>Isso apaga tudo o que está neste aparelho</b> (matérias, cards, histórico e imagens) e restaura o backup. Não dá para desfazer.','Apagar e restaurar'))return;
+    if(mode==='replace'&&!await askConfirm(`<b>Tudo o que está neste aparelho sai daqui</b> (matérias, cards, histórico) e o backup entra no lugar. Os dados de agora vão para a lixeira e ficam lá por ${await trashDays()} dias.`,'Substituir'))return;
     b.disabled=true;b.textContent='Importando…';
+    let result;
     try{
-      await BK.applyBackup(parsed.data,mode);
+      result=await BK.applyBackup(parsed.data,mode);
     }catch(err){
       console.error(err);b.disabled=false;b.textContent='Importar';
       $('.err',o).textContent='Não consegui importar. Nada foi alterado. '+(err&&err.message?err.message:'');return;
@@ -438,7 +467,9 @@ function importBackupFlow(parsed,settingsModal){return new Promise(res=>{
     await loadState();
     o.onClose=null;o.close();if(settingsModal)settingsModal.close();
     res(true);render();
-    toast(mode==='replace'?'Backup restaurado':'Backup juntado com seus dados');
+    trash.data=null;
+    if(mode==='replace'&&result&&result.trashed)toast(`Backup restaurado. Os dados que estavam aqui ficaram na lixeira por ${result.trashDays} dias.`,{action:'Ver lixeira',onAction:()=>{location.hash='#/lixeira';}});
+    else toast(mode==='replace'?'Backup restaurado':'Backup juntado com seus dados');
   });
 })}
 async function onBackupFile(file,settingsModal){
@@ -476,14 +507,17 @@ function openSettings(){
       <p class="hint" style="margin-top:0">Seus dados ficam só neste aparelho, neste navegador. Faça backup de vez em quando e use o arquivo para levar tudo do iPad para o iPhone.</p>
       <div class="bk-status" id="bk-status" aria-live="polite">Carregando…</div>
       <div class="row" style="margin-top:12px"><button type="button" class="btn" data-x="export">Exportar backup</button><label class="btn">Importar backup<input type="file" id="bk-file"></label></div>
-      <p class="hint">Ao juntar dois aparelhos, excluir algo num não exclui no outro.</p></div>
+      <p class="hint">Ao juntar dois aparelhos, excluir algo num não exclui no outro.</p>
+      <button type="button" class="btn soft trash-link" data-x="trash">${ic('trash')}<span id="trash-sum">Lixeira</span></button></div>
     <div class="row end"><button class="btn" data-x="no">Fechar</button><button class="btn primary" data-x="ok">Salvar</button></div>`,{wide:true});
   fillBackupStatus($('#bk-status',o));
+  api('GET','/api/trash').then(r=>{const el=$('#trash-sum',o);if(el)el.textContent=trashSummary(r);}).catch(()=>{});
   $('#bk-file',o).addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';await onBackupFile(f,o);});
   o.addEventListener('click',async e=>{
     const tb=e.target.closest('[data-theme-opt]');
     if(tb){applyTheme(tb.dataset.themeOpt);o.querySelectorAll('[data-theme-opt]').forEach(x=>x.setAttribute('aria-checked',String(x===tb)));return;}
     const b=e.target.closest('[data-x]');if(!b)return;
+    if(b.dataset.x==='trash'){o.close();location.hash='#/lixeira';return;}
     if(b.dataset.x==='export'){await exportBackupFlow();fillBackupStatus($('#bk-status',o));return;}
     if(b.dataset.x==='persist'){const ok=await navigator.storage.persist().catch(()=>false);toast(ok?'Dados protegidos':'O navegador não liberou agora. Instale na Tela de Início e tente de novo.');fillBackupStatus($('#bk-status',o));return;}
     if(b.dataset.x==='ok'){
@@ -617,6 +651,61 @@ function viewAgenda(){
     ${list.length>agenda.limit?`<div style="margin-top:14px;text-align:center"><button class="btn" data-a="agenda-more">Mostrar mais (${list.length-agenda.limit})</button></div>`:''}
   </main>`;
 }
+// ---------- lixeira (#/lixeira): lê só os metadados (rota GET /api/trash) ----------
+let trash={data:null,loading:false};
+const fmtBytes=b=>b<1024?'0 MB':b<1048576?'menos de 1 MB':(b/1048576<10?(b/1048576).toFixed(1):Math.round(b/1048576)).toString().replace('.',',')+' MB';
+function trashSummary(r){
+  if(!r.count)return 'Lixeira · vazia';
+  return `Lixeira · ${plural(r.count,'item','itens')}${r.imageBytes?` · imagens ~${fmtBytes(r.imageBytes)}`:''}`;
+}
+async function loadTrash(){
+  if(trash.loading)return;trash.loading=true;
+  try{trash.data=await api('GET','/api/trash');}
+  catch(e){console.error(e);trash.data={items:[],count:0,imageBytes:0,error:e.message};}
+  finally{trash.loading=false;}
+  if(curHash()[0]==='lixeira')render();
+}
+const KIND={subject:['book','Matéria'],deck:['layers','Baralho'],card:['edit','Card']};
+function agoText(ms){const n=Math.floor(ms/DAY);return n<=0?'hoje':n===1?'ontem':`há ${n} dias`;}
+function leftText(ms){const n=Math.ceil(ms/DAY);return ms<=0?'some em breve':n===1?'some em 1 dia':`some em ${n} dias`;}
+function viewTrash(){
+  const head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>Lixeira</h1></header>`;
+  if(!trash.data){loadTrash();return `${head}<main class="wrap"><p class="hint">Carregando…</p></main>`;}
+  const r=trash.data,now=Date.now();
+  if(!r.items.length)return `${head}<main class="wrap"><div style="margin-top:12px">${emptyBox('trash','A lixeira está vazia',`O que você excluir fica aqui por ${r.days||30} dias e pode voltar com um toque.`)}</div></main>`;
+  const rows=r.items.map(e=>{
+    const [icon,label]=KIND[e.kind]||KIND.card,o=e.origin||{};
+    const from=e.kind==='card'?[o.subject,o.deck].filter(Boolean).join(' › '):e.kind==='deck'?(o.subject||''):'';
+    const what=e.kind==='card'?'':`${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' · ':''}${plural(e.counts.cards,'card','cards')}`;
+    const ico=e.icon?`<span class="tr-emo" aria-hidden="true">${esc(e.icon)}</span>`:ic(icon);
+    return `<li class="tr-item"><span class="tr-ico" aria-hidden="true">${ico}</span><div class="t">
+        <div class="q"><span class="tr-kind">${label}</span> ${esc(e.title)}</div>
+        <div class="m">${from?`de ${esc(from)} · `:''}${what?esc(what)+' · ':''}excluído ${agoText(now-e.deletedAt)} · ${leftText(e.expiresAt-now)}</div></div>
+      <div class="tr-acts"><button class="btn small" data-a="trash-restore" data-id="${esc(e.id)}">${ic('restore')}Restaurar</button><button class="btn small danger" data-a="trash-purge" data-id="${esc(e.id)}" aria-label="Excluir de vez: ${esc(label)} ${esc(e.title)}">Excluir de vez</button></div></li>`;
+  }).join('');
+  return `${head}<main class="wrap">
+    <div class="panel st-bar"><span class="sum"><b>${r.count}</b> ${r.count===1?'item':'itens'}${r.imageBytes?` · imagens ~${esc(fmtBytes(r.imageBytes))}`:''} · cada um some ${r.days} dias depois de excluído</span><button class="btn small danger" data-a="trash-empty">Esvaziar lixeira</button></div>
+    <ul class="tr-list" aria-label="Itens na lixeira">${rows}</ul>
+  </main>`;
+}
+async function trashRestore(id){
+  const e=trash.data&&trash.data.items.find(x=>x.id===id);
+  try{await api('POST','/api/trash/'+encodeURIComponent(id)+'/restore');}
+  catch(err){await infoModal('Não deu para restaurar',err.message);return;}
+  await loadState();trash.data=null;render();toast(e?`${(KIND[e.kind]||KIND.card)[1]} restaurado${e.kind==='subject'?'a':''}`:'Restaurado');
+}
+async function trashPurge(id){
+  const e=trash.data&&trash.data.items.find(x=>x.id===id);if(!e)return;
+  const extra=e.kind==='card'?'':` (${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' e ':''}${plural(e.counts.cards,'card','cards')})`;
+  if(!await askConfirm(`Excluir de vez “${esc(e.title)}”${esc(extra)}? Isso não dá para desfazer.`,'Excluir de vez'))return;
+  await api('DELETE','/api/trash/'+encodeURIComponent(id));trash.data=null;render();toast('Excluído de vez');
+}
+async function trashEmpty(){
+  const n=trash.data?trash.data.count:0;if(!n)return;
+  if(!await askConfirm(`Esvaziar a lixeira e excluir de vez ${plural(n,'item','itens')}? Isso não dá para desfazer.`,'Esvaziar'))return;
+  await api('DELETE','/api/trash');trash.data=null;render();toast('Lixeira esvaziada');
+}
+
 // ---------- estatísticas (calculadas no aparelho pela rota /api/stats) ----------
 let stats={subject:'',key:'',data:null,loading:null,error:null};
 const statsKey=()=>[stats.subject,S.revlog.length,S.cards.length,isoDay()].join('|'); // muda ao estudar, criar/excluir card ou virar o dia
@@ -740,6 +829,7 @@ function render(){
   else if(h[0]==='d')html=viewDeck(h[1]);
   else if(h[0]==='revisoes')html=viewAgenda();
   else if(h[0]==='estatisticas')html=viewStats();
+  else if(h[0]==='lixeira')html=viewTrash();
   else html=viewHome();
   if(html===null){location.hash='#/';return;}
   app.innerHTML=html;
@@ -807,6 +897,9 @@ app.addEventListener('click',async e=>{
         if(r){Object.assign(d,await api('PUT','/api/decks/'+d.id,{name:r.name}));render();}break;}
       case 'del-subject':{const s=subjectOf(a.dataset.id);if(s)await removeSubject(s);break;}
       case 'del-deck':{const d=deckOf(a.dataset.id);if(d)await removeDeck(d);break;}
+      case 'trash-restore':await trashRestore(a.dataset.id);break;
+      case 'trash-purge':await trashPurge(a.dataset.id);break;
+      case 'trash-empty':await trashEmpty();break;
       case 'del-card':{const c=S.cards.find(x=>x.id===a.dataset.id);if(c)await removeCard(c);break;}
       case 'new-card':openCardEditor(h[1],null);break;
       case 'edit-card':{const c=S.cards.find(x=>x.id===a.dataset.id);if(c)openCardEditor(c.deckId,c);break;}
@@ -841,7 +934,7 @@ document.addEventListener('keydown',e=>{
   if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!study.showing)showAnswer();else rate(3);}
   else if(study.showing&&'1234'.includes(e.key)&&e.key)rate(+e.key);
 });
-window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});
+window.addEventListener('hashchange',()=>{window.scrollTo(0,0);if(curHash()[0]==='lixeira')trash.data=null;render();});
 
 // ---------- início ----------
 (async function init(){
@@ -850,5 +943,8 @@ window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});
   catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
   try{BK=await backupP;await refreshBackupInfo();}catch(e){console.error(e);}
   ready=true;render();
+  // lixeira: apaga de vez o que passou de 30 dias (ao abrir e a cada hora); as URLs das imagens são revogadas pelo aviso
+  const purge=()=>local.then(L=>L.purgeExpiredTrash()).then(r=>{if(r.removed){trash.data=null;if(curHash()[0]==='lixeira')render();}}).catch(e=>console.error(e));
+  purge();setInterval(purge,3600e3);
 })();
 })();

@@ -8,7 +8,7 @@
 import { DAY, schedule } from './scheduler.js';
 import { tx, askPersist } from './store.js';
 
-const ALL = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings'];
+const ALL = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings', 'trash', 'trash_data'];
 const LOCAL_EMAIL = 'modo local';
 const EXAM_RETENTION = 1.0;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -187,11 +187,27 @@ async function checkImages(t, ids) {
   }
 }
 
-/** Apaga imagens que nenhum card usa mais (com 1h de folga para envios de um card em edição). */
-async function gcImages(t) {
-  const cutoff = nowMs() - 3_600_000;
+/** Ids de imagens usadas por cards vivos. */
+async function liveImageIds(t) {
   const used = new Set();
   for (const c of await t.all('cards')) for (const id of imageIds(c.front.imgs, c.back.imgs)) used.add(id);
+  return used;
+}
+/** Ids de imagens citadas por alguma entrada da lixeira (só os METADADOS; os retratos não são lidos). */
+async function trashImageIds(t) {
+  const cited = new Set();
+  for (const e of await t.all('trash')) for (const id of e.imageIds || []) cited.add(id);
+  return cited;
+}
+
+/**
+ * Apaga imagens que nenhum card usa e nenhuma entrada da lixeira cita (com 1h de folga para envios de um
+ * card em edição). Precisa de 'cards', 'images' e 'trash' na transação.
+ */
+async function gcImages(t) {
+  const cutoff = nowMs() - 3_600_000;
+  const used = await liveImageIds(t);
+  for (const id of await trashImageIds(t)) used.add(id);
   const removed = [];
   for (const im of await t.all('images')) {
     if (im.created < cutoff && !used.has(im.id)) { await t.del('images', im.id); removed.push(im.id); }
@@ -199,11 +215,110 @@ async function gcImages(t) {
   return removed;
 }
 
-async function deleteCards(t, cards) {
-  for (const c of cards) {
-    for (const r of await t.byIndex('revlog', 'cardId', c.id)) await t.del('revlog', r.id);
-    await t.del('cards', c.id);
+/** Depois de apagar entradas da lixeira de vez: apaga JÁ (sem a folga) as imagens delas que ninguém mais usa. */
+async function dropImagesIfUnused(t, candidates) {
+  if (!candidates.size) return [];
+  const used = await liveImageIds(t);
+  for (const id of await trashImageIds(t)) used.add(id);
+  const removed = [];
+  for (const id of candidates) {
+    if (!used.has(id) && await t.get('images', id)) { await t.del('images', id); removed.push(id); }
   }
+  return removed;
+}
+
+// ---------- lixeira ----------
+// Excluir move para a lixeira: o registro sai dos stores normais (filas, agenda, busca, estatísticas e backup
+// não veem nada) e fica guardado por TRASH_DAYS dias. `trash` = metadados (listar/contar/validade);
+// `trash_data` = retrato completo, mesma chave, lido só ao restaurar. Criar/remover mexe nos dois juntos.
+export const TRASH_DAYS = 30;
+export const TRASH_MS = TRASH_DAYS * DAY;
+const KIND_LABEL = { subject: 'a matéria', deck: 'o baralho', card: 'o card' };
+const cardTitle = c => {
+  const t = (c.front && c.front.t || '').replace(/\s+/g, ' ').trim();
+  return t ? (t.length > 80 ? t.slice(0, 79) + '…' : t) : '(imagem)';
+};
+
+/**
+ * Move uma matéria, um baralho ou um card (com tudo o que está dentro e o histórico) para a lixeira, dentro da
+ * transação `t` (precisa de subjects, decks, cards, revlog, trash e trash_data). Guarda os registros inteiros.
+ */
+export async function moveToTrash(t, kind, rec, now = nowMs()) {
+  let subject = null, decks = [], cards = [];
+  if (kind === 'subject') { subject = rec; decks = await t.byIndex('decks', 'subjectId', rec.id); }
+  else if (kind === 'deck') decks = [rec];
+  else cards = [rec];
+  for (const d of kind === 'card' ? [] : decks) cards.push(...await t.byIndex('cards', 'deckId', d.id));
+  const revlog = [];
+  for (const c of cards) revlog.push(...await t.byIndex('revlog', 'cardId', c.id));
+
+  // de onde veio (nomes e ids dos pais, para a tela e para conferir antes de restaurar)
+  const deck = kind === 'card' ? await t.get('decks', rec.deckId) : null;
+  const subjOfDeck = kind === 'deck' ? await t.get('subjects', rec.subjectId) : deck ? await t.get('subjects', deck.subjectId) : null;
+  const imgs = new Set();
+  for (const c of cards) for (const id of imageIds(c.front.imgs, c.back.imgs)) imgs.add(id);
+
+  const id = newId();
+  const meta = {
+    id, kind, targetId: rec.id, deletedAt: now,
+    title: kind === 'card' ? cardTitle(rec) : rec.name,
+    icon: kind === 'subject' ? rec.icon ?? null : null,
+    origin: {
+      subjectId: kind === 'deck' ? rec.subjectId : deck ? deck.subjectId : null,
+      subject: subjOfDeck ? subjOfDeck.name : null,
+      deckId: kind === 'card' ? rec.deckId : null,
+      deck: deck ? deck.name : null,
+    },
+    counts: { decks: kind === 'card' ? 0 : decks.length, cards: cards.length },
+    imageIds: [...imgs],
+  };
+  await t.put('trash', meta);
+  await t.put('trash_data', { id, subject, decks, cards, revlog });
+  for (const r of revlog) await t.del('revlog', r.id);
+  for (const c of cards) await t.del('cards', c.id);
+  for (const d of decks) await t.del('decks', d.id);
+  if (subject) await t.del('subjects', subject.id);
+  return meta;
+}
+
+const trashOut = e => ({
+  id: e.id, kind: e.kind, targetId: e.targetId, title: e.title, icon: e.icon ?? null, origin: e.origin,
+  deletedAt: e.deletedAt, expiresAt: e.deletedAt + TRASH_MS, counts: e.counts,
+});
+
+/** Apaga entradas da lixeira de vez (os dois stores) e as imagens delas que ninguém mais usa. */
+async function purgeEntries(t, entries) {
+  const candidates = new Set();
+  for (const e of entries) {
+    for (const id of e.imageIds || []) candidates.add(id);
+    await t.del('trash', e.id);
+    await t.del('trash_data', e.id);
+  }
+  return dropImagesIfUnused(t, candidates);
+}
+
+/** Quantas entradas há na lixeira (lê só o store `trash`). */
+export function trashCount() {
+  return tx(['trash'], 'readonly', t => t.count('trash'));
+}
+
+/**
+ * Apaga de vez as entradas vencidas (deletedAt + 30 dias <= agora). Decide só pelos metadados: a checagem
+ * abre apenas o store `trash`; só se houver algo vencido abre os outros. Depois avisa a tela das imagens.
+ */
+export async function purgeExpiredTrash(now = nowMs()) {
+  const cutoff = now - TRASH_MS;
+  const due = await tx(['trash'], 'readonly', t => t.byIndex('trash', 'deletedAt', IDBKeyRange.upperBound(cutoff)));
+  if (!due.length) return { removed: 0, images: [] };
+  let removed = 0;
+  const images = await tx(['trash', 'trash_data', 'cards', 'images'], 'readwrite', async t => {
+    const still = [];
+    for (const e of due) { const cur = await t.get('trash', e.id); if (cur && cur.deletedAt <= cutoff) still.push(cur); }
+    removed = still.length;
+    return purgeEntries(t, still);
+  });
+  notifyImages(images);
+  return { removed, images };
 }
 
 // ---------- modo prova ----------
@@ -321,19 +436,8 @@ route('PUT', '/api/subjects/([^/]+)', ([sid], body) => {
   });
 });
 
-route('DELETE', '/api/subjects/([^/]+)', async ([sid]) => {
-  const removed = await tx(ALL, 'readwrite', async t => {
-    await ownSubject(t, sid);
-    for (const d of await t.byIndex('decks', 'subjectId', sid)) {
-      await deleteCards(t, await t.byIndex('cards', 'deckId', d.id));
-      await t.del('decks', d.id);
-    }
-    await t.del('subjects', sid);
-    return gcImages(t);
-  });
-  notifyImages(removed);
-  return null;
-});
+route('DELETE', '/api/subjects/([^/]+)', ([sid]) =>
+  tx(ALL, 'readwrite', async t => trashOut(await moveToTrash(t, 'subject', await ownSubject(t, sid)))));
 
 // baralhos
 route('POST', '/api/decks', (_, body) => {
@@ -357,16 +461,8 @@ route('PUT', '/api/decks/([^/]+)', ([did], body) => {
   });
 });
 
-route('DELETE', '/api/decks/([^/]+)', async ([did]) => {
-  const removed = await tx(ALL, 'readwrite', async t => {
-    await ownDeck(t, did);
-    await deleteCards(t, await t.byIndex('cards', 'deckId', did));
-    await t.del('decks', did);
-    return gcImages(t);
-  });
-  notifyImages(removed);
-  return null;
-});
+route('DELETE', '/api/decks/([^/]+)', ([did]) =>
+  tx(ALL, 'readwrite', async t => trashOut(await moveToTrash(t, 'deck', await ownDeck(t, did)))));
 
 // cards
 route('POST', '/api/cards', (_, body) => {
@@ -404,14 +500,8 @@ route('PUT', '/api/cards/([^/]+)', async ([cid], body) => {
   return out;
 });
 
-route('DELETE', '/api/cards/([^/]+)', async ([cid]) => {
-  const removed = await tx(ALL, 'readwrite', async t => {
-    await deleteCards(t, [await ownCard(t, cid)]);
-    return gcImages(t);
-  });
-  notifyImages(removed);
-  return null;
-});
+route('DELETE', '/api/cards/([^/]+)', ([cid]) =>
+  tx(ALL, 'readwrite', async t => trashOut(await moveToTrash(t, 'card', await ownCard(t, cid)))));
 
 route('GET', '/api/cards/([^/]+)/preview', ([cid]) => tx(ALL, 'readonly', async t => {
   const card = cardOut(await ownCard(t, cid));
@@ -445,6 +535,80 @@ route('POST', '/api/images', async (_, blob) => {
   const stored = blob.type === type ? blob : new Blob([blob], { type });
   await tx(['images'], 'readwrite', t => t.put('images', { id, blob: stored, type, created: nowMs() }));
   return { url: `/media/${id}` };
+});
+
+// ---------- lixeira: rotas ----------
+const q = s => `“${s}”`;
+
+// lista (só metadados) + espaço aproximado das imagens que só existem por causa da lixeira
+route('GET', '/api/trash', () => tx(['trash', 'cards', 'images'], 'readonly', async t => {
+  const entries = (await t.byIndex('trash', 'deletedAt')).reverse(); // mais recentes primeiro
+  const live = await liveImageIds(t);
+  const only = new Set();
+  for (const e of entries) for (const id of e.imageIds || []) if (!live.has(id)) only.add(id);
+  let imageBytes = 0;
+  for (const id of only) { const im = await t.get('images', id); if (im && im.blob) imageBytes += im.blob.size || 0; }
+  return { items: entries.map(trashOut), count: entries.length, imageBytes, days: TRASH_DAYS };
+}));
+
+/** Por que esta entrada não pode voltar agora (pai ausente)? Usa só metadados. null = pode. */
+async function missingParent(t, e) {
+  const o = e.origin || {};
+  const inTrash = async (kind, targetId) => (await t.all('trash')).some(x => x.kind === kind && x.targetId === targetId);
+  if (e.kind === 'deck' && !await t.get('subjects', o.subjectId)) {
+    return await inTrash('subject', o.subjectId)
+      ? `Restaure primeiro a matéria ${q(o.subject)}.`
+      : `A matéria ${q(o.subject)} foi apagada de vez; este baralho não tem mais para onde voltar.`;
+  }
+  if (e.kind === 'card' && !await t.get('decks', o.deckId)) {
+    if (!await t.get('subjects', o.subjectId) && await inTrash('subject', o.subjectId)) return `Restaure primeiro a matéria ${q(o.subject)}.`;
+    return await inTrash('deck', o.deckId)
+      ? `Restaure primeiro o baralho ${q(o.deck)}.`
+      : `O baralho ${q(o.deck)} foi apagado de vez; este card não tem mais para onde voltar.`;
+  }
+  return null;
+}
+
+route('POST', '/api/trash/([^/]+)/restore', ([id]) => tx(ALL, 'readwrite', async t => {
+  const e = await t.get('trash', id);
+  if (!e) throw new HttpError(404, 'Este item não está mais na lixeira.');
+  const main = { subject: 'subjects', deck: 'decks', card: 'cards' }[e.kind];
+  if (await t.get(main, e.targetId)) throw new HttpError(409, 'Este item já existe (voltou por um backup). Pode apagar da lixeira.');
+  const why = await missingParent(t, e);
+  if (why) throw new HttpError(409, why);
+  const snap = await t.get('trash_data', id);
+  if (!snap) throw new HttpError(500, 'A lixeira está incompleta; não consegui restaurar.');
+  // devolve como estava (raw: sem mexer em `updated`), sem nunca sobrescrever o que já existe
+  const n = { decks: 0, cards: 0, revlog: 0 };
+  const putMissing = async (store, rec, k) => { if (!await t.get(store, rec.id)) { await t.put(store, rec, { raw: true }); if (k) n[k]++; } };
+  if (snap.subject) await putMissing('subjects', snap.subject);
+  for (const d of snap.decks) await putMissing('decks', d, 'decks');
+  for (const c of snap.cards) await putMissing('cards', c, 'cards');
+  for (const r of snap.revlog) await putMissing('revlog', r, 'revlog');
+  await t.del('trash', id);
+  await t.del('trash_data', id);
+  return { kind: e.kind, targetId: e.targetId, title: e.title, restored: n };
+}));
+
+route('DELETE', '/api/trash/([^/]+)', async ([id]) => {
+  const images = await tx(['trash', 'trash_data', 'cards', 'images'], 'readwrite', async t => {
+    const e = await t.get('trash', id);
+    if (!e) throw new HttpError(404, 'Este item não está mais na lixeira.');
+    return purgeEntries(t, [e]);
+  });
+  notifyImages(images);
+  return null;
+});
+
+route('DELETE', '/api/trash', async () => {
+  let n = 0;
+  const images = await tx(['trash', 'trash_data', 'cards', 'images'], 'readwrite', async t => {
+    const all = await t.all('trash');
+    n = all.length;
+    return purgeEntries(t, all);
+  });
+  notifyImages(images);
+  return { removed: n };
 });
 
 // ---------- estatísticas ----------
