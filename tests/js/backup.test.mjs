@@ -172,7 +172,7 @@ test('arquivos inválidos ou de versão desconhecida são recusados com mensagem
     [JSON.stringify({ ...ok, version: 2 }), /mais nova/],
     [JSON.stringify({ ...ok, version: 0 }), /danificado/],
     [JSON.stringify({ ...ok, cards: 'x' }), /danificado/],
-    [JSON.stringify({ ...ok, decks: [{ id: 'd', name: 'x', subjectId: 'nao-existe' }] }), /sem matéria/],
+    [JSON.stringify({ ...ok, decks: [{ ...ok.decks[0], subjectId: '00000000-0000-4000-8000-000000000000' }] }), /sem matéria/],
     [JSON.stringify({ ...ok, images: [] }), /falta uma imagem/],
     [JSON.stringify({ ...ok, images: ok.images.map((i) => ({ ...i, base64: '###' })) }), /imagem inválida/],
     [JSON.stringify({ ...ok, settings: { newPerDay: 5, retention: 0.99 } }), /configurações/],
@@ -180,6 +180,84 @@ test('arquivos inválidos ou de versão desconhecida são recusados com mensagem
   for (const [text, re] of cases) {
     assert.throws(() => parseBackup(text), (e) => e instanceof BackupError && re.test(e.message), text.slice(0, 40));
   }
+});
+
+test('backups forjados (ids, cores, nomes, números, campos estranhos) são recusados', async () => {
+  await seed();
+  const ok = JSON.parse(JSON.stringify(await buildBackup()));
+  const evil = (fn) => { const d = structuredClone(ok); fn(d); return JSON.stringify(d); };
+  const XSS = '"><img src=x onerror=alert(1)>';
+  const cases = {
+    'id de matéria com aspas/HTML': (d) => { d.subjects[0].id = XSS; },
+    'id de matéria com 36 caracteres fora do formato': (d) => { d.subjects[0].id = '"'.repeat(36); },
+    'id de baralho com HTML': (d) => { d.decks[0].id = '<b>' + d.decks[0].id.slice(3); },
+    'id de card com aspas': (d) => { d.cards[0].id = `x" onclick="alert(1)`; },
+    'id de histórico com HTML': (d) => { d.revlog[0].id = XSS; },
+    'id de imagem inválido': (d) => { d.images[0].id = XSS; },
+    'subjectId com HTML': (d) => { d.decks[0].subjectId = XSS; },
+    'deckId do card com HTML': (d) => { d.cards[0].deckId = XSS; },
+    'cardId do histórico com HTML': (d) => { d.revlog[0].cardId = XSS; },
+    'deckId do histórico com HTML': (d) => { d.revlog[0].deckId = XSS; },
+    'cor com CSS': (d) => { d.subjects[0].color = 'red;background:url(//evil.example/x)'; },
+    'cor com 3 dígitos': (d) => { d.subjects[0].color = '#fff'; },
+    'nome de matéria gigante': (d) => { d.subjects[0].name = 'a'.repeat(61); },
+    'nome de matéria vazio': (d) => { d.subjects[0].name = ''; },
+    'nome de baralho gigante': (d) => { d.decks[0].name = 'b'.repeat(100_000); },
+    'nome que não é texto': (d) => { d.decks[0].name = { toString: 1 }; },
+    'texto de card gigante': (d) => { d.cards[0].front.t = 'x'.repeat(10_001); },
+    'imagens demais num card': (d) => { d.cards[0].back.imgs = Array(7).fill(d.cards[0].back.imgs[0]); },
+    'due infinito (vira null no JSON)': (d) => { d.cards[0].due = Infinity; },
+    'due em texto': (d) => { d.cards[0].due = '2026-01-01'; },
+    'data a 200 anos': (d) => { d.cards[0].created = Date.now() + 200 * 365 * 86_400_000; },
+    'data negativa (antes de 1926)': (d) => { d.cards[0].last = -2e12; },
+    's negativo': (d) => { d.cards[0].s = -3; },
+    's gigante': (d) => { d.cards[0].s = 1e300; },
+    'd acima de 10': (d) => { d.cards[0].d = 11; },
+    'd abaixo de 1 num card estudado': (d) => { d.cards[0].d = 0.5; },
+    'reps fracionário': (d) => { d.cards[0].reps = 1.5; },
+    'lapses negativo': (d) => { d.cards[0].lapses = -1; },
+    'estado desconhecido': (d) => { d.cards[0].state = 'hacked'; },
+    'nota do histórico fora de 1–4': (d) => { d.revlog[0].g = 9; },
+    'ts do histórico absurdo': (d) => { d.revlog[0].ts = 1e20; },
+    'prev do histórico desconhecido': (d) => { d.revlog[0].prev = '<x>'; },
+    'examMode em texto': (d) => { d.subjects[0].examMode = 'true'; },
+    'examUntil em formato errado': (d) => { d.subjects[0].examUntil = '31/12/2026'; },
+    'examUntil com data impossível': (d) => { d.subjects[0].examUntil = '2026-02-31'; },
+    'updated em texto': (d) => { d.decks[0].updated = 'agora'; },
+    'cards demais': (d) => { d.cards = Array(100_001).fill(d.cards[0]); },
+  };
+  for (const [name, fn] of Object.entries(cases)) {
+    assert.throws(() => parseBackup(evil(fn)), BackupError, name);
+  }
+  // __proto__ / constructor como chave (em qualquer nível) não entram
+  const t = JSON.stringify(ok);
+  for (const [name, text] of Object.entries({
+    '__proto__ no topo': t.replace('{"format"', '{"__proto__":{"admin":true},"format"'),
+    '__proto__ num card': t.replace('"front":', '"__proto__":{"x":1},"front":'),
+    'constructor numa matéria': t.replace('"color":', '"constructor":{"prototype":{}},"color":'),
+    '__proto__ escrito com escape': t.replace('"front":', '"\\u005f_proto__":{"x":1},"front":'),
+  })) {
+    assert.notEqual(text, t, name);
+    assert.throws(() => parseBackup(text), (e) => e instanceof BackupError && /não permitidos/.test(e.message), name);
+  }
+  // arquivo grande demais é recusado antes de ler o JSON
+  assert.throws(() => parseBackup(' '.repeat(200 * 1024 * 1024 + 1)), (e) => e instanceof BackupError && /grande demais/.test(e.message));
+  // e o backup verdadeiro, exportado pelo app, continua passando
+  assert.equal(parseBackup(t).summary.cards, 2);
+});
+
+test('importar grava só os campos conhecidos (campos extras do arquivo são ignorados)', async () => {
+  await seed();
+  const before = await snapshot();
+  const d = JSON.parse(JSON.stringify(await buildBackup()));
+  d.subjects[0].onclick = 'alert(1)'; d.decks[0].html = '<b>x</b>';
+  d.cards[0].extra = { big: 'x'.repeat(1000) }; d.cards[0].front.evil = 1;
+  d.revlog[0].junk = true; d.images[0].blob = 'nao'; d.settings.theme = 'hack';
+  await applyBackup(parseBackup(JSON.stringify(d)).data, 'replace');
+  const after = await snapshot();
+  assert.deepEqual(after, before);
+  const hasKey = (o, k) => JSON.stringify(o).includes(`"${k}"`);
+  for (const k of ['onclick', 'html', 'extra', 'evil', 'junk', 'theme']) assert.ok(!hasKey(after, k), k);
 });
 
 test('arquivo inválido não altera nada; falha no meio da importação desfaz tudo', async () => {

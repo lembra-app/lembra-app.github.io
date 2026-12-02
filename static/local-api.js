@@ -46,7 +46,7 @@ export function endOfTodayMs(t = nowMs()) {
   return d.getTime() - 1;
 }
 
-function validDate(s) {
+export function validDate(s) {
   if (typeof s !== 'string' || !DATE_RE.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number);
   const dt = new Date(y, m - 1, d);

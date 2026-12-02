@@ -83,7 +83,7 @@ async function loadMedia(id){
   try{
     const b=await (await local).getImageBlob(id);
     if(b&&!media.has(id)){const url=URL.createObjectURL(b);media.set(id,url);
-      document.querySelectorAll(`img[data-media="${id}"]`).forEach(e=>{e.src=url;});}
+      document.querySelectorAll(`img[data-media="${CSS.escape(id)}"]`).forEach(e=>{e.src=url;});}
   }catch(e){console.error(e);}finally{mediaLoading.delete(id);}
 }
 function mediaSrc(u){const id=mediaId(u),url=media.get(id);if(!url)loadMedia(id);return url||'';}
@@ -422,6 +422,7 @@ function importBackupFlow(parsed,settingsModal){return new Promise(res=>{
 })}
 async function onBackupFile(file,settingsModal){
   if(!file)return;
+  if(file.size>BK.MAX_FILE_BYTES){await infoModal('Não deu para importar','Este arquivo é grande demais para ser um backup do Lembra (limite de 200 MB). Nada foi alterado.');return;}
   let parsed;
   try{parsed=BK.parseBackup(await file.text());}
   catch(e){await infoModal('Não deu para importar',e instanceof BK.BackupError?e.message+' Nada foi alterado.':'Não consegui ler o arquivo. Nada foi alterado.');return;}
@@ -497,7 +498,7 @@ function viewHome(){
     <h2>Matérias</h2>
     ${list.length?`<div class="grid two">${list.map(s=>{
       const decks=S.decks.filter(d=>d.subjectId===s.id),q=queues(scopeCards({t:'m',id:s.id})),n=scopeCards({t:'m',id:s.id}).length;
-      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${s.id}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
+      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${esc(s.id)}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
     :emptyBox('book','Nenhuma matéria ainda','Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.')}
     <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button></div>
   </main>`;
@@ -506,15 +507,15 @@ function viewSubject(id){
   const s=subjectOf(id);if(!s)return null;
   const decks=S.decks.filter(d=>d.subjectId===id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const q=queues(scopeCards({t:'m',id}));
-  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${s.id}" aria-label="Excluir matéria">${ic('trash')}</button></header>
+  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${esc(s.id)}" aria-label="Excluir matéria">${ic('trash')}</button></header>
   <main class="wrap">
     ${s.examActive?`<div class="exam-row">${examChip(s)}<span class="hint">Os cards desta matéria voltam todo dia.</span></div>`:''}
-    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${id}">Estudar matéria</a>`:''}</div>
+    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${esc(id)}">Estudar matéria</a>`:''}</div>
     <h2>Baralhos</h2>
     ${decks.length?`<div class="grid">${decks.map(d=>{
       const cs=scopeCards({t:'d',id:d.id}),dq=queues(cs),seen=cs.filter(c=>c.state!=='new').length;
       const pct=cs.length?Math.round(seen/cs.length*100):0;
-      return `<div class="item deck" style="--c:${esc(s.color)}" data-href="#/d/${d.id}"><div class="deck-head"><div class="name">${esc(d.name)}</div><span class="frac" aria-label="${seen} de ${cs.length} cards já estudados">${seen}/${cs.length}</span></div><div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso"><span style="width:${pct}%"></span></div><div class="row" style="gap:12px;margin-top:8px">${counts(dq)}</div></div>`}).join('')}</div>`
+      return `<div class="item deck" style="--c:${esc(s.color)}" data-href="#/d/${esc(d.id)}"><div class="deck-head"><div class="name">${esc(d.name)}</div><span class="frac" aria-label="${seen} de ${cs.length} cards já estudados">${seen}/${cs.length}</span></div><div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso"><span style="width:${pct}%"></span></div><div class="row" style="gap:12px;margin-top:8px">${counts(dq)}</div></div>`}).join('')}</div>`
     :emptyBox('layers','Nenhum baralho nesta matéria','Crie baralhos para separar por assunto ou prova (ex.: Sistema nervoso).')}
     <div style="margin-top:16px"><button class="btn primary" data-a="new-deck">${ic('plus')}Novo baralho</button></div>
   </main>`;
@@ -577,7 +578,7 @@ function viewAgenda(){
   const subjects=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const rows=list.slice(0,agenda.limit).map(c=>{
     const d=decks.get(c.deckId),s=d?subjectOf(d.subjectId):null,i=dueInfo(c,now);
-    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><span class="dot" style="--c:${esc(s?s.color:'#999')}"></span><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc(s?s.name:'')} › ${esc(d?d.name:'')}</div></div><div class="side-r"><span class="badge"${i.late?' style="color:var(--bad);background:var(--g1bg)"':''}>${esc(i.label)}</span><div class="m">${esc(i.sub)}${c.state==='review'?' · lembrança ~'+memPct(c,now)+'%':''}</div></div></div>`;
+    return `<div class="crow" data-a="edit-card" data-id="${esc(c.id)}"><span class="dot" style="--c:${esc(s?s.color:'#999')}"></span><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc(s?s.name:'')} › ${esc(d?d.name:'')}</div></div><div class="side-r"><span class="badge"${i.late?' style="color:var(--bad);background:var(--g1bg)"':''}>${esc(i.label)}</span><div class="m">${esc(i.sub)}${c.state==='review'?' · lembrança ~'+memPct(c,now)+'%':''}</div></div></div>`;
   }).join('');
   return `${head}<main class="wrap">
     <div class="panel">
@@ -601,14 +602,14 @@ function cardRows(deckId,term=''){
   if(!cs.length)return t?emptyBox('search','Nada encontrado','Tente outra palavra.'):emptyBox('sparkles','Nenhum card ainda','Toque em “Novo card” para criar o primeiro.');
   return `<div class="grid">${cs.map(c=>{
     const img=[...(c.front.imgs||[]),...(c.back.imgs||[])].find(okImg);
-    return `<div class="crow" data-a="edit-card" data-id="${c.id}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?imgTag(img):''}${stateBadge(c)}<button class="del" data-a="del-card" data-id="${c.id}" aria-label="Excluir card">${ic('trash')}</button></div>`}).join('')}</div>`;
+    return `<div class="crow" data-a="edit-card" data-id="${esc(c.id)}"><div class="t"><div class="q">${esc(c.front.t||'(imagem)')}</div><div class="m">${esc((c.back.t||'(imagem)').slice(0,70))}</div></div>${img?imgTag(img):''}${stateBadge(c)}<button class="del" data-a="del-card" data-id="${esc(c.id)}" aria-label="Excluir card">${ic('trash')}</button></div>`}).join('')}</div>`;
 }
 function viewDeck(id){
   const d=deckOf(id);if(!d)return null;
   const s=subjectOf(d.subjectId),q=queues(scopeCards({t:'d',id}));
-  return `<header class="top"><a class="icon" href="#/m/${d.subjectId}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button><button class="icon danger" data-a="del-deck" data-id="${d.id}" aria-label="Excluir baralho">${ic('trash')}</button></header>
+  return `<header class="top"><a class="icon" href="#/m/${esc(d.subjectId)}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button><button class="icon danger" data-a="del-deck" data-id="${esc(d.id)}" aria-label="Excluir baralho">${ic('trash')}</button></header>
   <main class="wrap">
-    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${id}">Estudar</a>`:''}</div>
+    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${esc(id)}">Estudar</a>`:''}</div>
     <div class="row" style="margin-top:14px"><button class="btn primary" data-a="new-card">${ic('plus')}Novo card</button></div>
     <div class="search">${ic('search')}<input type="text" id="q" placeholder="Buscar nos cards…" aria-label="Buscar"></div>
     <div id="cards" style="margin-top:12px">${cardRows(id)}</div>
@@ -625,13 +626,13 @@ function viewStudy(h){
   if(!card){card=pickNext(q);study.cardId=card?card.id:null;study.showing=false;study.pv=null;}
   // progresso da sessão: revisados agora / (revisados + o que ainda falta na fila)
   const left=total(q),pct=study.done+left?Math.round(study.done/(study.done+left)*100):100;
-  const head=`<header class="top"><a class="icon" href="${back}" aria-label="Sair">${ic('close')}</a><div class="counts"><div><b class="n">${q.news.length}</b>novos</div><div><b class="l">${q.learnNow.length+q.learnSoon.length}</b>aprender</div><div><b class="r">${q.rev.length}</b>revisar</div></div><span style="width:44px"></span><div class="sprog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da sessão"><span style="width:${pct}%"></span></div></header>`;
+  const head=`<header class="top"><a class="icon" href="${esc(back)}" aria-label="Sair">${ic('close')}</a><div class="counts"><div><b class="n">${q.news.length}</b>novos</div><div><b class="l">${q.learnNow.length+q.learnSoon.length}</b>aprender</div><div><b class="r">${q.rev.length}</b>revisar</div></div><span style="width:44px"></span><div class="sprog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da sessão"><span style="width:${pct}%"></span></div></header>`;
   if(!card){
     const future=scopeCards(sc).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
     const next=future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:'';
     return `<div class="study">${head}<main class="stage"><div class="done">${study.done
       ?`<span class="done-ico">${ic('sparkles')}</span><h2>Sessão concluída</h2><p>Você revisou <b>${study.done}</b> ${study.done===1?'card':'cards'} agora. Muito bem!</p>`
-      :`<span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>`}${next}<a class="btn primary big" href="${back}">Voltar</a></div></main></div>`;
+      :`<span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>`}${next}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
   }
   const pv=g=>study.pv&&study.pv[g]!=null?fmtIvl(study.pv[g]):'…';
   const flip=study.flip?' flip-in':'';study.flip=false;

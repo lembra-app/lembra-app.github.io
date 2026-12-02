@@ -5,7 +5,7 @@
 // Importar nunca deixa o banco pela metade: a validação roda antes e a gravação é uma transação só.
 
 import { tx } from './store.js';
-import { isoDay } from './local-api.js';
+import { isoDay, validDate } from './local-api.js';
 import { APP_VERSION } from './version.js';
 
 export const FORMAT = 'lembra-backup';
@@ -88,11 +88,25 @@ export async function deliverBackup(file) {
 }
 
 // ---------- validar ----------
+// O arquivo vem de fora (pode ter sido editado à mão ou forjado): tudo é conferido campo a campo antes de
+// gravar, com as mesmas regras da tela e do local-api.js, e só os campos conhecidos são gravados.
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+export const LIMITS = { subjects: 10_000, decks: 50_000, cards: 100_000, revlog: 3_000_000, images: 50_000 };
+const MAX_NAME = 60, MAX_TEXT = 10_000, MAX_IMGS = 6;
+const MAX_STABILITY = 1e6, MAX_COUNT = 1e6, MAX_ELAPSED = 1e6;
+const SPAN = 100 * 365.25 * 86_400_000; // datas aceitas: até 100 anos antes ou depois de agora
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const str = (v) => typeof v === 'string' && v.length > 0;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const ID_RE = /^[0-9a-f-]{36}$/; // mesmo formato do newId()
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const IMG_REF_RE = /^\/media\/([0-9a-f-]{36})$/;
+const isId = (v) => typeof v === 'string' && ID_RE.test(v);
+const isName = (v) => typeof v === 'string' && v.length >= 1 && v.length <= MAX_NAME;
+const count = (v) => Number.isInteger(v) && v >= 0 && v <= MAX_COUNT;
+const inRange = (v, a, b) => num(v) && v >= a && v <= b;
 
 export function summarize(d) {
   return {
@@ -102,23 +116,32 @@ export function summarize(d) {
 }
 
 /** Lê e confere o texto de um arquivo .lembra. Lança BackupError com mensagem clara se algo estiver errado. */
-export function parseBackup(text) {
-  let d;
-  try { d = JSON.parse(text); } catch (e) { throw bad(NOT_BACKUP); }
+export function parseBackup(text, now = Date.now()) {
+  if (typeof text !== 'string') throw bad(NOT_BACKUP);
+  if (text.length > MAX_FILE_BYTES) throw bad('Este arquivo é grande demais para ser um backup do Lembra (limite de 200 MB).');
+  const date = (v) => num(v) && Math.abs(v - now) <= SPAN;
+  const optDate = (v) => v === undefined || v === 0 || date(v);
+
+  let d, evil = false;
+  try {
+    d = JSON.parse(text, function (k, v) { if (FORBIDDEN_KEYS.has(k)) evil = true; return v; });
+  } catch (e) { throw bad(NOT_BACKUP); }
   if (!isObj(d) || d.format !== FORMAT) throw bad(NOT_BACKUP);
+  if (evil) throw bad('Backup danificado: contém campos não permitidos.');
   if (!Number.isInteger(d.version) || d.version < 1) throw bad('Este backup está danificado (versão inválida).');
   if (d.version > VERSION) throw bad('Este backup foi feito por uma versão mais nova do Lembra. Atualize o app neste aparelho e tente de novo.');
   for (const k of ['subjects', 'decks', 'cards', 'revlog', 'images']) {
     if (!Array.isArray(d[k])) throw bad(`Backup danificado: falta a lista "${k}".`);
+    if (d[k].length > LIMITS[k]) throw bad(`Este backup tem itens demais (${k}: mais de ${LIMITS[k].toLocaleString('pt-BR')}).`);
   }
   if (d.settings !== null && d.settings !== undefined && !isObj(d.settings)) throw bad('Backup danificado: configurações inválidas.');
   d.settings = d.settings ?? null;
-  if (d.exportedAt !== undefined && typeof d.exportedAt !== 'string') throw bad('Backup danificado: data inválida.');
+  if (d.exportedAt !== undefined && (typeof d.exportedAt !== 'string' || d.exportedAt.length > 64)) throw bad('Backup danificado: data inválida.');
 
   const ids = (list, kind) => {
     const seen = new Set();
     for (const r of list) {
-      if (!isObj(r) || !str(r.id)) throw bad(`Backup danificado: item sem identificador em ${kind}.`);
+      if (!isObj(r) || !isId(r.id)) throw bad(`Backup danificado: item sem identificador válido em ${kind}.`);
       if (seen.has(r.id)) throw bad(`Backup danificado: ${kind} repetido.`);
       seen.add(r.id);
     }
@@ -128,18 +151,28 @@ export function parseBackup(text) {
   const cardIds = ids(d.cards, 'cards'); ids(d.revlog, 'histórico');
   const imageIds = ids(d.images, 'imagens');
 
-  for (const s of d.subjects) if (!str(s.name) || !str(s.color)) throw bad('Backup danificado: matéria inválida.');
+  for (const s of d.subjects) {
+    if (!isName(s.name) || typeof s.color !== 'string' || !COLOR_RE.test(s.color) || !date(s.created) || !optDate(s.updated)
+      || (s.examMode !== undefined && typeof s.examMode !== 'boolean')
+      || (s.examUntil !== undefined && s.examUntil !== null && !validDate(s.examUntil))) {
+      throw bad('Backup danificado: matéria inválida.');
+    }
+  }
   for (const k of d.decks) {
-    if (!str(k.name) || !str(k.subjectId)) throw bad('Backup danificado: baralho inválido.');
+    if (!isName(k.name) || !isId(k.subjectId) || !date(k.created) || !optDate(k.updated)) throw bad('Backup danificado: baralho inválido.');
     if (!subjectIds.has(k.subjectId)) throw bad('Backup danificado: baralho sem matéria.');
   }
   for (const c of d.cards) {
-    if (!str(c.deckId) || !deckIds.has(c.deckId)) throw bad('Backup danificado: card sem baralho.');
-    if (!STATES.has(c.state) || !['due', 'last', 's', 'd', 'reps', 'lapses', 'created'].every((f) => num(c[f]))) {
+    if (!isId(c.deckId) || !deckIds.has(c.deckId)) throw bad('Backup danificado: card sem baralho.');
+    const fresh = c.state === 'new' && c.s === 0 && c.d === 0; // card nunca estudado: s e d ainda zerados
+    const memory = inRange(c.s, Number.MIN_VALUE, MAX_STABILITY) && inRange(c.d, 1, 10);
+    if (!STATES.has(c.state) || !(fresh || memory) || !date(c.due) || !(c.last === 0 || date(c.last)) || !date(c.created)
+      || !optDate(c.updated) || !count(c.reps) || !count(c.lapses)) {
       throw bad('Backup danificado: card com dados inválidos.');
     }
     for (const side of [c.front, c.back]) {
-      if (!isObj(side) || typeof side.t !== 'string' || !Array.isArray(side.imgs)) throw bad('Backup danificado: card inválido.');
+      if (!isObj(side) || typeof side.t !== 'string' || !Array.isArray(side.imgs) || side.imgs.length > MAX_IMGS) throw bad('Backup danificado: card inválido.');
+      if (side.t.length > MAX_TEXT) throw bad(`Backup danificado: um card tem texto longo demais (mais de ${MAX_TEXT.toLocaleString('pt-BR')} caracteres).`);
       for (const u of side.imgs) {
         const m = typeof u === 'string' && u.match(IMG_REF_RE);
         if (!m) throw bad('Backup danificado: imagem inválida em um card.');
@@ -148,18 +181,23 @@ export function parseBackup(text) {
     }
   }
   for (const r of d.revlog) {
-    if (!str(r.cardId) || !cardIds.has(r.cardId) || !str(r.deckId) || !num(r.ts) || !Number.isInteger(r.g) || r.g < 1 || r.g > 4) {
+    if (!isId(r.cardId) || !cardIds.has(r.cardId) || !isId(r.deckId) || !date(r.ts) || !Number.isInteger(r.g) || r.g < 1 || r.g > 4
+      || (r.prev !== undefined && !STATES.has(r.prev))
+      || (r.s !== undefined && !inRange(r.s, 0, MAX_STABILITY))
+      || (r.elapsed !== undefined && !inRange(r.elapsed, 0, MAX_ELAPSED))) {
       throw bad('Backup danificado: histórico inválido.');
     }
   }
   for (const im of d.images) {
-    if (!['image/jpeg', 'image/png'].includes(im.type) || typeof im.base64 !== 'string' || !B64_RE.test(im.base64) || im.base64.length % 4) {
+    if (!['image/jpeg', 'image/png'].includes(im.type) || typeof im.base64 !== 'string' || !B64_RE.test(im.base64) || im.base64.length % 4
+      || !optDate(im.created)) {
       throw bad('Backup danificado: imagem inválida.');
     }
   }
   if (d.settings) {
-    const { newPerDay, retention } = d.settings;
-    if (!Number.isInteger(newPerDay) || newPerDay < 0 || typeof retention !== 'number' || !(retention >= 0.8 && retention <= 0.95)) {
+    const { newPerDay, retention, updated } = d.settings;
+    if (!Number.isInteger(newPerDay) || newPerDay < 0 || newPerDay > 100_000 || typeof retention !== 'number'
+      || !(retention >= 0.8 && retention <= 0.95) || !optDate(updated)) {
       throw bad('Backup danificado: configurações inválidas.');
     }
   }
@@ -168,6 +206,21 @@ export function parseBackup(text) {
 
 // ---------- importar ----------
 const ts = (r) => (typeof r.updated === 'number' ? r.updated : Math.max(r.created || 0, r.last || 0));
+
+// Lista branca: só estes campos de cada registro vão para o banco (campos extras do arquivo são ignorados).
+const side = (x) => ({ t: x.t, imgs: [...x.imgs] });
+const PICK = {
+  subjects: (s) => ({ id: s.id, name: s.name, color: s.color, created: s.created,
+    examMode: s.examMode === true, examUntil: s.examUntil ?? null, updated: ts(s) }),
+  decks: (k) => ({ id: k.id, subjectId: k.subjectId, name: k.name, created: k.created, updated: ts(k) }),
+  cards: (c) => ({ id: c.id, deckId: c.deckId, front: side(c.front), back: side(c.back), state: c.state,
+    due: c.due, last: c.last, s: c.s, d: c.d, reps: c.reps, lapses: c.lapses, created: c.created, updated: ts(c) }),
+  revlog: (r) => {
+    const o = { id: r.id, cardId: r.cardId, deckId: r.deckId, ts: r.ts, g: r.g };
+    for (const k of ['prev', 's', 'elapsed']) if (r[k] !== undefined) o[k] = r[k];
+    return o;
+  },
+};
 
 /**
  * Aplica um backup já validado (de parseBackup).
@@ -189,8 +242,8 @@ export async function applyBackup(data, mode) {
     for (const store of ['subjects', 'decks', 'cards']) {
       for (const rec of data[store]) {
         const cur = mode === 'merge' ? await t.get(store, rec.id) : undefined;
-        if (!cur) { await t.put(store, { ...rec, updated: ts(rec) }, { raw: true }); stats.added++; }
-        else if (ts(rec) > ts(cur)) { await t.put(store, { ...rec, updated: ts(rec) }, { raw: true }); stats.updated++; }
+        if (!cur) { await t.put(store, PICK[store](rec), { raw: true }); stats.added++; }
+        else if (ts(rec) > ts(cur)) { await t.put(store, PICK[store](rec), { raw: true }); stats.updated++; }
         else stats.kept++;
       }
     }
@@ -203,11 +256,11 @@ export async function applyBackup(data, mode) {
     }
     for (const r of data.revlog) {
       if (mode === 'merge' && await t.get('revlog', r.id)) continue;
-      await t.put('revlog', r, { raw: true });
+      await t.put('revlog', PICK.revlog(r), { raw: true });
     }
     for (const im of data.images) {
       if (mode === 'merge' && await t.get('images', im.id)) continue;
-      await t.put('images', { id: im.id, blob: blobs.get(im.id), type: im.type, created: im.created ?? now }, { raw: true });
+      await t.put('images', { id: im.id, blob: blobs.get(im.id), type: im.type, created: im.created || now }, { raw: true });
     }
 
     // o histórico acompanha o baralho em que o card ficou (um card pode ter sido movido de um lado só)

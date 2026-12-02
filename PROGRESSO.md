@@ -231,6 +231,40 @@ com `viewport-fit=cover`. Capturas em `design/capturas/` (iPad 820x1180 e 1180x8
   instalável, abriu offline, estudou e criou card com imagem sem rede, mostrou "Atualizar" numa versão nova e fez
   backup/importação pela tela, sem nenhum erro de CSP no console (nem no dev).
 
+## Passo 4 (01/12/2026): endurecimento da importação de backup e anti-iframe
+
+Uma revisão de segurança mostrou que um arquivo `.lembra` forjado podia levar ids com HTML/aspas, cores
+com CSS e campos arbitrários para o banco, e daí para os atributos da tela. O formato do backup não mudou
+(continua `version: 1`); backups exportados pelo app continuam importando.
+
+- **`parseBackup` (static/backup.js) confere tudo antes de gravar:**
+  - ids de matérias, baralhos, cards, histórico e imagens, e as referências `subjectId`/`deckId`/`cardId`:
+    só `/^[0-9a-f-]{36}$/` (o formato do `newId()`);
+  - cor `#RRGGBB` (o `COLOR_RE` do local-api.js); nomes de matéria/baralho com 1 a 60 caracteres;
+  - texto de cada lado do card até 10.000 caracteres e no máximo 6 imagens por lado;
+  - números do card finitos e plausíveis: datas (`due`, `last`, `created`, `updated`, `ts` do histórico)
+    a até 100 anos de hoje (`last` pode ser 0); `reps`/`lapses` inteiros ≥ 0; `s > 0` e `d` entre 1 e 10,
+    exceto no card nunca estudado (`state: "new"` com `s = d = 0`); estado e nota do histórico conhecidos;
+  - `examMode` booleano e `examUntil` nulo ou data `AAAA-MM-DD` válida (é assim que o app guarda; a
+    revisão falava em número, mas o formato real é texto de data);
+  - chaves `__proto__`, `constructor` e `prototype` em qualquer nível derrubam o arquivo;
+  - limites: arquivo até 200 MB (conferido também antes de ler o arquivo, em `app.js`), até 100.000
+    cards, 10.000 matérias, 50.000 baralhos, 50.000 imagens e 3 milhões de linhas de histórico.
+- **`applyBackup` grava só campos conhecidos** (lista branca `PICK` por tipo de registro), nunca `{...rec}`.
+- **`app.js`:** todo id interpolado em atributo (`data-id`, `data-href`, `href`, `data-media`) passa por
+  `esc()`, inclusive os que vêm da rota (`#/study/d/<id>`); o seletor de `data-media` usa `CSS.escape`.
+- **Anti-iframe (`static/theme.js`):** se a página estiver dentro de um iframe, esconde o app e tenta
+  levar o topo para o Lembra. O GitHub Pages não deixa enviar `X-Frame-Options`, e `frame-ancestors` não
+  funciona em `<meta>`, por isso a proteção é em JS. (O Chrome bloqueia a troca do topo sem toque do
+  usuário; o app continua escondido, que é o que importa.)
+- **Testes:** `tests/js/backup.test.mjs` ganhou 2 testes com ~45 casos hostis (ids com aspas/HTML, cor com
+  CSS, nome gigante, números fora de faixa, `__proto__`, `examMode` em texto, arquivo grande demais...),
+  todos recusados com `BackupError`, e a conferência de que campos extras não chegam ao banco.
+  JS 43/43, pytest 44/44.
+- **Conferido no Chrome:** navegação por matéria/baralho, reimportação do backup exportado pelo app,
+  importação pela tela (juntar e arquivo inválido), rota com HTML no id não executa nada, e o app dentro de
+  um iframe de outra origem fica com `display: none`.
+
 ## Backend Python e detalhes locais (movido do README)
 
 O backend FastAPI + SQLite fica guardado para uma sincronização futura; a tela não usa.
@@ -297,7 +331,7 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest              # 43 testes do backend Python
+pytest              # 44 testes do backend Python
 bash test-js.sh     # testes em JS (FSRS, servidor local, backup, PWA)
 ```
 
