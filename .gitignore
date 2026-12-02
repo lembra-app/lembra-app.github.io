@@ -16,3 +16,13 @@ node_modules/
 # configuração local do Claude Code (worktrees, permissões) e backups do app
 .claude/
 *.lembra
+
+# ferramentas baixadas para dentro da pasta (uv, Python 3.12, navegadores do Playwright) e saídas do e2e
+.tools
+.tools/
+.python
+.python/
+.playwright-browsers
+.playwright-browsers/
+test-results/
+playwright-report/

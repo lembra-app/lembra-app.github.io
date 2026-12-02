@@ -4,7 +4,7 @@
 #  - mudou algo em static/ (ou o servidor reiniciou) -> a página abre de novo sozinha
 # Uso:  bash dev.sh          só neste Mac:  http://localhost:8000
 #       bash dev.sh --lan    também na sua rede (para testar no iPhone / mostrar para a usuária)
-# Tudo fica dentro desta pasta: .venv, data/ e o cache do pip desligado.
+# Tudo fica dentro desta pasta: .tools/ (uv), .python/ (Python 3.12), .venv e data/.
 set -e
 cd "$(dirname "$0")"
 
@@ -13,17 +13,8 @@ for arg in "$@"; do
   [ "$arg" = "--lan" ] && HOST=0.0.0.0
 done
 
-[ -d .venv ] || python3 -m venv .venv
-source .venv/bin/activate
-
-# só reinstala as dependências quando o requirements.txt mudou
-STAMP=.venv/.requirements.stamp
-CUR=$(cksum < requirements.txt)
-if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$CUR" ]; then
-  echo "Instalando dependências..."
-  pip install -q --no-cache-dir -r requirements.txt
-  echo "$CUR" > "$STAMP"
-fi
+# Python 3.12 e .venv, tudo dentro desta pasta (uv em .tools/, Python em .python/)
+source tools/py-env.sh
 
 echo "Abra http://localhost:8000"
 if [ "$HOST" = "0.0.0.0" ]; then

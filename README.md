@@ -31,14 +31,14 @@ python3 -m http.server 8000
 Abra http://localhost:8000.
 
 Para desenvolver com a página recarregando sozinha a cada alteração, use `bash dev.sh` (cria um
-ambiente Python local com as dependências de `requirements.txt`).
+ambiente Python 3.12 local com o `uv` guardado em `.tools/`; o script explica como baixá-lo).
 
 ## Testes
 
 ```bash
 bash test-js.sh                     # testes em JS (precisa do Node em .node/ ou ajuste o script)
-pip install -r requirements-dev.txt
-pytest                              # testes do backend Python guardado para uma sincronização futura
+bash test-e2e.sh                    # testes de tela com Playwright, em WebKit e Chromium
+bash test-py.sh                     # testes do backend Python (guardado para uma sincronização futura)
 ```
 
 Antes de publicar, rode `npm run build`: ele atualiza a lista de arquivos e a versão do modo offline

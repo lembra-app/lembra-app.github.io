@@ -10,14 +10,16 @@
 cd ~/app-lisi
 bash dev.sh          # http://localhost:8000 (só neste Mac) — recarrega sozinho ao salvar arquivos
 bash dev.sh --lan    # também na sua rede, para abrir no iPad/iPhone
-pytest               # testes do backend Python (guardado para sync futura)
+bash test-py.sh      # pytest do backend Python (guardado para sync futura), com o Python 3.12 da pasta
 bash test-js.sh      # roda `npm run build` (sw.js) e os testes em JS (FSRS, servidor local, backup, PWA) com o Node de .node/
+bash test-e2e.sh     # testes de tela (Playwright) em WebKit e Chromium — mais lento, fora do deploy
 ```
 
 O `dev.sh` só serve os arquivos da tela; **os dados não passam mais pelo servidor**. O `backup.sh`
 copia o banco do servidor, que a tela não usa mais (o backup dos dados do aparelho é o passo 2).
 
-Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `data/`, `backups/`). O projeto está no git
+Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `.python/`, `.tools/`, `.node/`, `.playwright-browsers/`,
+`data/`, `backups/`). O projeto está no git
 (`git log` mostra o histórico; `git diff` mostra o que mudou desde o último commit).
 
 ## Arquitetura (desde 01/12/2026): o app roda 100% no navegador
@@ -208,7 +210,7 @@ com `viewport-fit=cover`. Capturas em `design/capturas/` (iPad 820x1180 e 1180x8
 - **Endereço:** https://lembra-app.github.io/ (raiz do domínio). Repositório **público**:
   https://github.com/lembra-app/lembra-app.github.io (remote `origin`). Os caminhos do app continuam relativos, então
   ele também funcionaria num subcaminho.
-- **Publicar uma versão nova:** mude o código → `bash test-js.sh` (roda o `npm run build` e os testes) → `pytest` →
+- **Publicar uma versão nova:** mude o código → `bash test-js.sh` (roda o `npm run build` e os testes) → `bash test-py.sh` → `bash test-e2e.sh` →
   commit na `main` → `git push origin main`. O GitHub Actions (`.github/workflows/pages.yml`) roda os testes em JS,
   confere se o `static/sw.js`/`static/version.js` estão em dia (falha se alguém esqueceu o build) e publica **só a pasta
   `static/`**. Quem já tem o app aberto ou instalado vê "Nova versão disponível · Atualizar" (em até ~1h, ou ao voltar
@@ -265,6 +267,51 @@ com CSS e campos arbitrários para o banco, e daí para os atributos da tela. O 
   importação pela tela (juntar e arquivo inválido), rota com HTML no id não executa nada, e o app dentro de
   um iframe de outra origem fica com `display: none`.
 
+## Passo 5 (02/12/2026): testes de tela, Python 3.12 e limpeza dos worktrees
+
+### Testes de tela (Playwright)
+
+```bash
+bash test-e2e.sh                       # = npm run test:e2e
+bash test-e2e.sh --project=chromium    # só um navegador (o outro é webkit-ipad)
+bash test-e2e.sh --headed              # vendo as janelas
+```
+
+- `@playwright/test` é devDependency. Os navegadores (WebKit, que é o motor do Safari no iPad, e Chromium) ficam em
+  `.playwright-browsers/` (fora do git), porque o script define `PLAYWRIGHT_BROWSERS_PATH` para lá; o primeiro uso
+  baixa uns 300 MB. Nada vai para `~/Library/Caches`.
+- `playwright.config.mjs` escolhe uma porta livre e sobe `tests/e2e/server.mjs`, um servidor estático mínimo em Node
+  que serve `static/` como o GitHub Pages. O WebKit roda com a tela do iPad (820×1180).
+- `tests/e2e/fluxo.spec.mjs`:
+  1. cria matéria (com cor escolhida), baralho e card; estuda (Mostrar resposta → Bom) até "Sessão concluída";
+     exporta o backup em Configurações (captura o download e confere o JSON); apaga o card; importa o arquivo em
+     "Juntar" e confere o resumo (1 matéria, 1 card) e que o card voltou estudado; importa de novo sem duplicar;
+  2. importa um backup com id de matéria cheio de aspas/HTML e confere a recusa na tela ("Não deu para importar",
+     "Nada foi alterado"), que nenhum script rodou e que os dados continuam iguais.
+- No teste, a folha de compartilhar do navegador é desligada (não dá para automatizá-la) e o app cai no download;
+  o service worker também é bloqueado para isolar os testes (o modo offline foi conferido à parte no passo 2/3).
+- **Não está no workflow do Pages** de propósito: o deploy não depende de teste lento. Rode antes de publicar
+  mudanças na tela. Falhas guardam um trace em `test-results/` (`npx playwright show-trace <arquivo>`).
+
+### Python 3.12 dentro da pasta
+
+- O `uv` 0.13.12 (binário único, de github.com/astral-sh/uv/releases, SHA-256 conferido com o `.sha256` publicado)
+  fica em `.tools/`. O Python 3.12.16 baixado por ele fica em `.python/`, e o cache em `.tools/uv-cache`.
+  `tools/py-env.sh` define essas pastas (`UV_PYTHON_INSTALL_DIR`, `UV_CACHE_DIR`, sem links em `~/.local/bin`, sem
+  ler configuração global), recria o `.venv` se ele for de outro Python e instala `requirements-dev.txt` (que inclui
+  `requirements.txt`) só quando os arquivos mudam. `dev.sh` e o novo `test-py.sh` usam esse script.
+- Todas as versões fixadas rodaram no 3.12 sem mudança (44/44 no pytest); nada precisou subir.
+- Para atualizar o uv: baixe outra versão do mesmo jeito (conferindo o SHA-256) e extraia em `.tools/`.
+
+### Worktrees
+
+- Removidos `.claude/worktrees/project-overview-671630` e `.claude/worktrees/project-review-ac9127` (sem alterações
+  pendentes). A branch `claude/project-overview-671630` foi apagada (estava na `main`).
+- A branch `claude/project-review-ac9127` **ficou**: tem 12 commits que não estão na `main` (`git log
+  main..claude/project-review-ac9127`). Parecem ser as versões antigas, antes de reescrever, do que já está na
+  `main` (mesmos títulos: modo prova, tema, paleta, app 100% no navegador...), mais um merge e o commit "Correções:
+  salvar espera upload de imagens, cadastro fechado no modo teste, README sem 0.0.0.0". Conferir antes de apagar.
+
 ## Backend Python e detalhes locais (movido do README)
 
 O backend FastAPI + SQLite fica guardado para uma sincronização futura; a tela não usa.
@@ -291,9 +338,7 @@ feito no modo teste (matérias, cards, histórico, imagens e configurações); a
 
 ```bash
 cd app-lisi
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+source tools/py-env.sh     # cria/atualiza o .venv com o Python 3.12 da pasta (veja "Python 3.12" no passo 5)
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -330,9 +375,9 @@ servidor subir, uma única vez por banco. Antes de mexer, rode `bash backup.sh`.
 ### Testes
 
 ```bash
-pip install -r requirements-dev.txt
-pytest              # 44 testes do backend Python
+bash test-py.sh     # 44 testes do backend Python (cria o .venv com Python 3.12 na primeira vez)
 bash test-js.sh     # testes em JS (FSRS, servidor local, backup, PWA)
+bash test-e2e.sh    # testes de tela em WebKit e Chromium (npm run test:e2e)
 ```
 
 O `test-js.sh` usa o Node que fica em `.node/` (fora do git) e instala o `fake-indexeddb` na primeira vez,
