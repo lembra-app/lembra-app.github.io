@@ -340,6 +340,48 @@ bash test-e2e.sh --headed              # vendo as janelas
   importar, app antigo recusando). O e2e ganhou o fluxo de escolher na grade, digitar 👩‍⚕️, recusar texto e voltar à
   inicial. JS 51/51, pytest 44/44, e2e 6/6 (3 roteiros × WebKit e Chromium).
 
+## Passo 7 (02/12/2026): estatísticas
+
+- **Tela `#/estatisticas`**, aberta pelo botão "Estatísticas" ao lado de "Ver agenda de revisões" na tela inicial
+  (só aparece quando há cards). Mostra:
+  - blocos rosa/lilás/pêssego: revisões de hoje (e quantos cards diferentes), dias seguidos, acertos em 30 dias;
+  - linha com a melhor sequência, os acertos desde o início e, se hoje ainda não teve revisão, o aviso
+    "Estude hoje para a sequência continuar";
+  - gráfico de barras dos últimos 30 dias, em CSS puro, nas mesmas cores da agenda. Cada barra tem
+    `role="img"`, `aria-label` e `title` com data, revisões e acertos, e há um resumo em texto embaixo;
+  - cards por estado (novos / aprendendo / em revisão) e quantos estão maduros;
+  - tabela por matéria (cards, revisões, acertos), que só aparece sem filtro;
+  - filtro por matéria e estado vazio "Estude um card para ver suas estatísticas".
+- **Rota `GET /api/stats?subjectId=`** em `static/local-api.js`, só leitura, numa transação. Matéria inexistente → 404.
+  O cálculo fica na função pura `computeStats(dados, agora, subjectId)`, testada com relógio e fuso fixos. Regras:
+  - **dia** = dia local do aparelho (`isoDay`), com fronteiras na meia-noite local; dias de 23 h ou 25 h no horário de
+    verão contam como um dia;
+  - **sequência**: dias seguidos com pelo menos 1 revisão. Se hoje ainda não teve, conta até ontem; só quebra quando
+    o dia acaba;
+  - **acerto** = nota 2, 3 ou 4 (só "Errei" é erro);
+  - **maduro** = card já estudado com estabilidade S ≥ 21 dias;
+  - revisões de um card apagado contam pelo baralho anotado no histórico.
+- **Desempenho**, medido com 50.000 revisões simuladas (300 cards, 400 dias):
+  - o cálculo leva ~3 ms; o resto é o navegador lendo o IndexedDB (nenhuma imagem é lida);
+  - WebKit (motor do iPad/iPhone): ~95 ms a rota inteira, com ou sem filtro;
+  - Chromium: ~590 ms;
+  - o histórico é lido do store inteiro e ordenado em JS: no WebKit isso é 2,4× mais rápido que pelo índice `ts`
+    (~90 ms contra ~220 ms). No Chromium nenhuma forma de ler os registros completos ficou abaixo de ~530 ms
+    (testei índice, store, faixas em paralelo); o custo é desserializar cada registro. Se um dia precisar, a saída
+    é guardar um resumo por dia.
+- **Sem mudanças** no formato do backup nem no banco. **O backend Python NÃO tem esta rota** (as estatísticas existem
+  só no app; se a sincronização vier, decidir se o servidor também calcula).
+- **Testes:** `tests/js/stats.test.mjs`:
+  - sem histórico; sequência com buraco; hoje sem revisão; virada de dia às 23h59/00h00;
+  - mesmo instante em São Paulo e Tóquio; horário de verão (Nova York);
+  - taxa de acerto; filtro; maduros;
+  - a rota depois de estudar, e 404;
+  - 50.000 revisões no fake-indexeddb.
+  O e2e abre a tela depois de estudar e confere os números, e testa o estado vazio e o filtro.
+  JS 62/62, pytest 44/44, e2e 8/8.
+- **Capturas:** `design/capturas/estatisticas-*.png` (390 px e iPad, claro e escuro, com dados simulados, vazio e a
+  tela inicial com o botão novo).
+
 ## Backend Python e detalhes locais (movido do README)
 
 O backend FastAPI + SQLite fica guardado para uma sincronização futura; a tela não usa.

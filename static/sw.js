@@ -1,7 +1,7 @@
 /* Service worker do Lembra: abre sem internet e atualiza só quando a pessoa pedir.
    A lista abaixo e a versão são escritas por tools/build-sw.mjs (npm run build): não edite à mão. */
 /* BUILD:START */
-const VERSION = "635a9d7d27c3";
+const VERSION = "ee464281f9dc";
 const PRECACHE = [
   "app.js",
   "backup.js",

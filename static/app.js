@@ -15,6 +15,7 @@ const ICONS={
   search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   image:'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  chart:'<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
   calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   sparkles:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
@@ -513,7 +514,7 @@ function viewHome(){
     <section class="hero">
       <div class="stats"><div class="stat s1"><b>${all.rev.length}</b><span>para revisar</span></div><div class="stat s2"><b>${all.news.length}</b><span>novos hoje</span></div><div class="stat s3"><b>${today}</b><span>feitos hoje</span></div></div>
       ${total(all)?`<a class="btn primary big" href="#/study/all">Estudar tudo · ${total(all)}</a>`:`<button class="btn big" disabled>${S.cards.length?`${ic('check')}Tudo em dia por hoje`:'Crie seu primeiro card para começar'}</button>`}
-      ${S.cards.length?`<a class="btn soft" href="#/revisoes" style="width:100%">${ic('calendar')}Ver agenda de revisões</a>`:''}
+      ${S.cards.length?`<div class="hero-links"><a class="btn soft" href="#/revisoes">${ic('calendar')}Ver agenda de revisões</a><a class="btn soft" href="#/estatisticas">${ic('chart')}Estatísticas</a></div>`:''}
     </section>
     <h2>Matérias</h2>
     ${list.length?`<div class="grid two">${list.map(s=>{
@@ -616,6 +617,74 @@ function viewAgenda(){
     ${list.length>agenda.limit?`<div style="margin-top:14px;text-align:center"><button class="btn" data-a="agenda-more">Mostrar mais (${list.length-agenda.limit})</button></div>`:''}
   </main>`;
 }
+// ---------- estatísticas (calculadas no aparelho pela rota /api/stats) ----------
+let stats={subject:'',key:'',data:null,loading:null,error:null};
+const statsKey=()=>[stats.subject,S.revlog.length,S.cards.length,isoDay()].join('|'); // muda ao estudar, criar/excluir card ou virar o dia
+async function loadStats(){
+  const key=statsKey();
+  stats.loading=key;stats.error=null;
+  try{
+    const data=await api('GET','/api/stats'+(stats.subject?'?subjectId='+encodeURIComponent(stats.subject):''));
+    if(stats.loading!==key)return; // o filtro mudou enquanto calculava
+    stats.data=data;stats.key=key;
+  }catch(e){console.error(e);if(stats.loading===key){stats.error=e.message||'Não consegui calcular.';stats.key=key;}}
+  finally{if(stats.loading===key)stats.loading=null;}
+  if(curHash()[0]==='estatisticas')render();
+}
+const pct=r=>r===null?'—':Math.round(r*100)+'%';
+const MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const isoLabel=iso=>`${+iso.slice(8,10)} de ${MES[+iso.slice(5,7)-1]}`;
+const isoDate=iso=>new Date(+iso.slice(0,4),+iso.slice(5,7)-1,+iso.slice(8,10));
+function viewStats(){
+  const head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>Estatísticas</h1></header>`;
+  if(stats.subject&&!subjectOf(stats.subject))stats.subject='';
+  if(stats.key!==statsKey()&&stats.loading!==statsKey())loadStats();
+  const subjects=S.subjects.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+  const filter=`<select id="st-subj" aria-label="Filtrar por matéria"><option value="">Todas as matérias</option>${subjects.map(s=>`<option value="${esc(s.id)}"${s.id===stats.subject?' selected':''}>${esc(s.name)}</option>`).join('')}</select>`;
+  const d=stats.data&&stats.data.subjectId===(stats.subject||null)?stats.data:null;
+  if(!d)return `${head}<main class="wrap"><div class="panel st-bar"><span class="sum">${stats.error?esc(stats.error):'Calculando…'}</span>${filter}</div></main>`;
+  if(!d.accuracy.all.reviews){
+    const sub=stats.subject?'Nenhuma revisão nesta matéria ainda.':'Cada revisão fica guardada só neste aparelho e vira número aqui.';
+    return `${head}<main class="wrap"><div class="panel st-bar"><span class="sum">${d.cards} ${d.cards===1?'card':'cards'}</span>${filter}</div><div style="margin-top:12px">${emptyBox('chart','Estude um card para ver suas estatísticas',sub)}</div></main>`;
+  }
+  const st=d.streak,t=d.today,a=d.accuracy;
+  const max=Math.max(1,...d.days.map(x=>x.reviews));
+  const best30=d.days.reduce((m,x)=>x.reviews>m.reviews?x:m,d.days[0]);
+  const studied30=d.days.filter(x=>x.reviews).length;
+  const bars=d.days.map((x,i)=>{
+    const dt=isoDate(x.day),last=i===d.days.length-1,lbl=`${isoLabel(x.day)}${last?' (hoje)':''}: ${x.reviews} ${x.reviews===1?'revisão':'revisões'}${x.reviews?`, ${x.ok} ${x.ok===1?'acerto':'acertos'}`:''}`;
+    const show=last||(dt.getDate()===1||i%5===4)&&i<d.days.length-3; // sem rótulo colado ao "hoje"
+    return `<div class="b${last?' today':''}" role="img" aria-label="${esc(lbl)}" title="${esc(lbl)}"><span class="bar${x.reviews?'':' zero'}" style="height:${x.reviews?Math.max(6,Math.round(x.reviews/max*96)):3}px"></span><span class="dl" aria-hidden="true">${show?(last?'hoje':dt.getDate()):''}</span></div>`;
+  }).join('');
+  const resumo=`Nos últimos 30 dias: ${a.last30.reviews} ${a.last30.reviews===1?'revisão':'revisões'} em ${studied30} ${studied30===1?'dia':'dias'} com estudo`+
+    (studied30?`, média de ${Math.round(a.last30.reviews/studied30)} por dia estudado; dia com mais: ${isoLabel(best30.day)} (${best30.reviews}).`:'.');
+  const tot=d.cards||1,seg=(n,cls,l)=>n?`<span class="${cls}" style="width:${n/tot*100}%" title="${l}: ${n}"></span>`:'';
+  const rows=d.subjects?d.subjects.map(s=>`<tr><th scope="row"><span class="st-name"><span class="dot" style="--c:${esc(s.color)}"></span>${s.icon?`<span class="st-emo" aria-hidden="true">${esc(s.icon)}</span>`:''}<span>${esc(s.name)}</span></span></th><td>${s.cards}</td><td>${s.reviews}</td><td>${pct(s.rate)}</td></tr>`).join(''):'';
+  return `${head}<main class="wrap">
+    <div class="panel st-bar"><span class="sum"><b>${a.all.reviews}</b> ${a.all.reviews===1?'revisão':'revisões'} · <b>${d.activeDays}</b> ${d.activeDays===1?'dia':'dias'} de estudo</span>${filter}</div>
+    <section class="hero st-hero">
+      <div class="stats">
+        <div class="stat s1"><b>${t.reviews}</b><span>${t.reviews===1?'revisão hoje':'revisões hoje'}${t.reviews?` · ${t.cards} ${t.cards===1?'card':'cards'}`:''}</span></div>
+        <div class="stat s2"><b>${st.current}</b><span>${st.current===1?'dia seguido':'dias seguidos'}</span></div>
+        <div class="stat s3"><b>${pct(a.last30.rate)}</b><span>acertos em 30 dias</span></div>
+      </div>
+      <p class="hint st-note">${st.current&&!st.todayDone?'<b>Estude hoje para a sequência continuar.</b> ':''}Melhor sequência: <b>${st.best}</b> ${st.best===1?'dia':'dias'} · Acertos desde o início: <b>${pct(a.all.rate)}</b> (${a.all.ok} de ${a.all.reviews}). Acerto = Difícil, Bom ou Fácil.</p>
+    </section>
+    <div class="panel">
+      <h2 style="margin-top:0" id="st30">Revisões nos últimos 30 dias</h2>
+      <div class="fc30" role="group" aria-labelledby="st30" aria-describedby="st30-sum">${bars}</div>
+      <p class="hint" id="st30-sum" style="margin:8px 0 0">${esc(resumo)}</p>
+    </div>
+    <div class="panel">
+      <h2 style="margin-top:0">Cards por estado</h2>
+      <div class="st-stack" aria-hidden="true">${seg(d.states.new,'n','Novos')}${seg(d.states.learning,'l','Aprendendo')}${seg(d.states.review,'r','Em revisão')}</div>
+      <div class="st-legend"><span><i class="n"></i><b>${d.states.new}</b> novos</span><span><i class="l"></i><b>${d.states.learning}</b> aprendendo</span><span><i class="r"></i><b>${d.states.review}</b> em revisão</span><span><i class="m"></i><b>${d.states.mature}</b> ${d.states.mature===1?'maduro':'maduros'}</span></div>
+      <p class="hint" style="margin:8px 0 0">Maduro = o app estima que você ainda lembra dele daqui a 21 dias ou mais.</p>
+    </div>
+    ${d.subjects&&d.subjects.length?`<div class="panel"><h2 style="margin-top:0" id="st-tb">Por matéria</h2>
+      <div class="st-scroll"><table class="st-table" aria-labelledby="st-tb"><thead><tr><th scope="col">Matéria</th><th scope="col">Cards</th><th scope="col">Revisões</th><th scope="col">Acertos</th></tr></thead><tbody>${rows}</tbody></table></div></div>`:''}
+  </main>`;
+}
 function cardRows(deckId,term=''){
   const t=term.trim().toLowerCase();
   const cs=S.cards.filter(c=>c.deckId===deckId&&(!t||(c.front.t+' '+c.back.t).toLowerCase().includes(t))).sort((a,b)=>b.created-a.created);
@@ -670,6 +739,7 @@ function render(){
   else if(h[0]==='m')html=viewSubject(h[1]);
   else if(h[0]==='d')html=viewDeck(h[1]);
   else if(h[0]==='revisoes')html=viewAgenda();
+  else if(h[0]==='estatisticas')html=viewStats();
   else html=viewHome();
   if(html===null){location.hash='#/';return;}
   app.innerHTML=html;
@@ -749,6 +819,7 @@ app.addEventListener('click',async e=>{
   if(link)location.hash=link.dataset.href;
 });
 app.addEventListener('change',e=>{
+  if(e.target.id==='st-subj'){stats.subject=e.target.value;render();}
   if(e.target.id==='ag-subj'){agenda.subject=e.target.value;agenda.day=null;agenda.limit=100;render();}
 });
 app.addEventListener('input',e=>{

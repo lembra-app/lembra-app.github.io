@@ -59,6 +59,20 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   await page.locator('[data-a=rate][data-g="3"]').click();
   await expect(page.getByRole('heading', { name: 'Sessão concluída' })).toBeVisible();
 
+  // estatísticas depois de estudar um card
+  await page.goto('#/');
+  await page.getByRole('link', { name: 'Estatísticas' }).click();
+  await expect(page.locator('h1')).toHaveText('Estatísticas');
+  const blocos = page.locator('.st-hero .stat');
+  await expect(blocos.nth(0)).toContainText('1revisão hoje · 1 card');
+  await expect(blocos.nth(1)).toContainText('1dia seguido');
+  await expect(blocos.nth(2)).toContainText('100%acertos em 30 dias');
+  await expect(page.locator('.fc30 .b')).toHaveCount(30);
+  await expect(page.locator('.fc30 .b.today')).toHaveAttribute('aria-label', /\(hoje\): 1 revisão, 1 acerto/);
+  await expect(page.locator('.st-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('.st-table tbody tr')).toContainText('Anatomia');
+  await expect(page.locator('.st-legend')).toContainText('1 em revisão');
+
   // exportar backup e capturar o download
   await abrirConfiguracoes(page);
   const [download] = await Promise.all([
@@ -196,4 +210,14 @@ test('ícone da matéria: escolher na grade, digitar um emoji, recusar texto e v
   await modal(page).getByRole('radio', { name: 'Gatinho' }).focus();
   await page.keyboard.press('Enter');
   await expect(modal(page).locator('#ic-in')).toHaveValue('🐱');
+});
+
+test('estatísticas: estado vazio antes de estudar e filtro por matéria', async ({ page }) => {
+  await montarDados(page);
+  await page.goto('#/');
+  await page.getByRole('link', { name: 'Estatísticas' }).click();
+  await expect(page.getByText('Estude um card para ver suas estatísticas')).toBeVisible();
+  await expect(page.locator('#st-subj option')).toHaveCount(2);
+  await page.locator('#st-subj').selectOption({ label: 'Anatomia' });
+  await expect(page.getByText('Nenhuma revisão nesta matéria ainda.')).toBeVisible();
 });
