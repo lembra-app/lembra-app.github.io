@@ -9,6 +9,7 @@
 /* Fundo branco e superfícies neutras; o rosa pastel aparece só nos detalhes.
    Contraste conferido (WCAG AA, 4,5:1) para todo texto; valores no PROGRESSO.md. */
 :root{
+  --f-emoji:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Twemoji Mozilla",sans-serif;
   --f-title:"Fredoka",ui-rounded,system-ui,sans-serif;
   --f-text:"Nunito",ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;
   --bg:#FFFFFF;--card:#FFFFFF;--ink:#3A2E39;--mut:#6E6670;--line:#EEEDF0;
@@ -117,6 +118,8 @@ h2{font-size:1.15rem;color:var(--ink);font-weight:500;margin:28px 0 12px;display
 .item.subj .name{font-size:1.3rem;font-weight:600;color:var(--ink);margin-top:14px;white-space:normal}
 .item.subj .sub{color:var(--ink)}
 .subj-ini{display:grid;place-items:center;width:48px;height:48px;border-radius:16px;background:var(--card);border:1px solid color-mix(in srgb,var(--c) var(--mborder),var(--mbbase));font-family:var(--f-title);font-weight:600;font-size:1.4rem;color:var(--ink);position:relative;z-index:1}
+.subj-ini.emo-ini{font-family:var(--f-emoji);font-weight:400;font-size:1.7rem;line-height:1;overflow:hidden}
+.top h1 .h-emo{font-family:var(--f-emoji);font-weight:400;margin-right:.35em}
 .subj-deco{position:absolute;right:-18px;bottom:-22px;width:150px;height:150px;color:var(--c);opacity:var(--deco);stroke-width:1.6;pointer-events:none}
 .subj-go{position:absolute;right:16px;bottom:16px;width:46px;height:46px;border-radius:99px;background:var(--card);border:1px solid color-mix(in srgb,var(--c) var(--mborder),var(--mbbase));color:var(--ink);display:grid;place-items:center;z-index:1}
 .item.subj .body{position:relative;z-index:1;padding-right:58px}
@@ -188,6 +191,12 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-off
 .sw.on .ico{opacity:1}
 .sw-custom{overflow:hidden;background:conic-gradient(#ffc9c9,#ffe8b0,#d4f5c4,#c4eef5,#cfd8ff,#f0c9f5,#ffc9c9)}
 .sw-custom.on{background:color-mix(in srgb,var(--c) 42%,#fff)}
+.emojis{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin-top:4px}
+.emo{min-width:44px;height:44px;padding:0;border-radius:12px;border:2px solid transparent;background:color-mix(in srgb,var(--line) 60%,var(--card));color:var(--ink);font-family:var(--f-emoji);font-size:1.45rem;line-height:1;cursor:pointer;display:grid;place-items:center}
+.emo:hover{border-color:color-mix(in srgb,var(--acc) 40%,transparent)}
+.emo[aria-checked=true]{border-color:var(--ink);background:var(--card)}
+.emo:focus-visible,.sw:focus-visible,.ic-in:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.emo-none{grid-column:span 2;font:inherit;font-size:.85rem;font-weight:700;color:var(--ink)}
 .sw-custom input{position:absolute;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);opacity:0;cursor:pointer;border:0;padding:0}
 .curve{margin-top:6px;background:var(--panel);border-radius:16px;padding:10px}
 .curve svg{width:100%;height:auto;display:block}

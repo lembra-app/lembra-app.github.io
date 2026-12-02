@@ -1,15 +1,17 @@
 // Backup e restauração dos dados do aparelho (arquivo .lembra = JSON).
 //
-// Formato: { format:"lembra-backup", version:1, exportedAt, appVersion, settings, subjects, decks,
+// Formato: { format:"lembra-backup", version:2, exportedAt, appVersion, settings, subjects, decks,
 //            cards, revlog, images:[{ id, type, base64, created }] }
+// Versões: 1 = original; 2 = matérias podem ter `icon` (um emoji ou null). Lê 1 e 2; exporta sempre 2.
+// Um app antigo (que só conhece a 1) recusa o arquivo 2 com "atualize o app".
 // Importar nunca deixa o banco pela metade: a validação roda antes e a gravação é uma transação só.
 
 import { tx } from './store.js';
-import { isoDay, validDate } from './local-api.js';
+import { isoDay, validDate, validIcon } from './local-api.js';
 import { APP_VERSION } from './version.js';
 
 export const FORMAT = 'lembra-backup';
-export const VERSION = 1;
+export const VERSION = 2;
 const DATA_STORES = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings'];
 const STATES = new Set(['new', 'learning', 'relearning', 'review']);
 
@@ -157,6 +159,10 @@ export function parseBackup(text, now = Date.now()) {
       || (s.examUntil !== undefined && s.examUntil !== null && !validDate(s.examUntil))) {
       throw bad('Backup danificado: matéria inválida.');
     }
+    // `icon` só existe a partir da versão 2 (num arquivo 1 é sinal de arquivo forjado ou corrompido)
+    if (d.version === 1 ? Object.prototype.hasOwnProperty.call(s, 'icon') : (s.icon !== undefined && s.icon !== null && !validIcon(s.icon))) {
+      throw bad('Backup danificado: ícone de matéria inválido.');
+    }
   }
   for (const k of d.decks) {
     if (!isName(k.name) || !isId(k.subjectId) || !date(k.created) || !optDate(k.updated)) throw bad('Backup danificado: baralho inválido.');
@@ -210,7 +216,7 @@ const ts = (r) => (typeof r.updated === 'number' ? r.updated : Math.max(r.create
 // Lista branca: só estes campos de cada registro vão para o banco (campos extras do arquivo são ignorados).
 const side = (x) => ({ t: x.t, imgs: [...x.imgs] });
 const PICK = {
-  subjects: (s) => ({ id: s.id, name: s.name, color: s.color, created: s.created,
+  subjects: (s) => ({ id: s.id, name: s.name, color: s.color, icon: s.icon ?? null, created: s.created,
     examMode: s.examMode === true, examUntil: s.examUntil ?? null, updated: ts(s) }),
   decks: (k) => ({ id: k.id, subjectId: k.subjectId, name: k.name, created: k.created, updated: ts(k) }),
   cards: (c) => ({ id: c.id, deckId: c.deckId, front: side(c.front), back: side(c.back), state: c.state,

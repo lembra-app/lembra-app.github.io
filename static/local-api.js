@@ -57,6 +57,43 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 // ---------- validação (igual aos modelos pydantic de app/main.py) ----------
+// Ícone da matéria: exatamente UM emoji (um só grafema), inclusive sequências com ZWJ (👩‍⚕️), tom de
+// pele e seletor de variação (⚖️), ou uma bandeira (🇧🇷). Até 16 unidades UTF-16.
+// (Só no app; o backend Python guardado ainda não tem este campo.)
+const MAX_ICON = 16;
+const EMOJI_CHARS_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|\u20e3|[\u{E0020}-\u{E007F}])+$/u;
+const PICTO_RE = /\p{Extended_Pictographic}/u;
+const FLAG_RE = /^\p{Regional_Indicator}{2}$/u;
+// sem Intl.Segmenter (Safari < 14.1): conta os emojis que não vêm logo depois de um ZWJ, e bandeiras de 2 em 2
+function graphemesFallback(s) {
+  let n = 0, afterZwj = false, ri = 0;
+  for (const c of s) {
+    if (c === '\u200d') { afterZwj = true; continue; }
+    if (PICTO_RE.test(c)) { if (!afterZwj) n++; } else if (/\p{Regional_Indicator}/u.test(c)) { if (ri++ % 2 === 0) n++; }
+    afterZwj = false;
+  }
+  return n;
+}
+const graphemes = s => (typeof Intl !== 'undefined' && Intl.Segmenter
+  ? [...new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }).segment(s)].length
+  : graphemesFallback(s));
+export const _graphemesFallback = graphemesFallback; // para os testes
+/** true se `v` é exatamente um emoji (sem espaços em volta). */
+export function validIcon(v) {
+  if (typeof v !== 'string' || v.length < 1 || v.length > MAX_ICON) return false;
+  if (!EMOJI_CHARS_RE.test(v) || !(PICTO_RE.test(v) || FLAG_RE.test(v))) return false;
+  return graphemes(v) === 1;
+}
+/** Campo `icon` vindo da tela: ausente/nulo/vazio = sem ícone; senão precisa ser um emoji. */
+function iconField(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string') throw invalid();
+  const t = v.trim();
+  if (!t) return null;
+  if (!validIcon(t)) throw invalid();
+  return t;
+}
+
 function nameField(v) {
   if (typeof v !== 'string' || v.length < 1 || v.length > 60) throw invalid();
   return v;
@@ -75,7 +112,8 @@ function parseSubject(b) {
     if (!validDate(examUntil)) throw invalid('Data da prova inválida.');
     if (examMode && examUntil < isoDay()) throw invalid('A data da prova já passou.');
   }
-  return { name, color, examMode, examUntil, sent: new Set(Object.keys(b)) };
+  const icon = iconField(b.icon);
+  return { name, color, examMode, examUntil, icon, sent: new Set(Object.keys(b)) };
 }
 
 function parseSide(s) {
@@ -109,7 +147,7 @@ export function examActive(mode, until) {
   return !!mode && (until === null || until === undefined || isoDay() <= until);
 }
 const subjectOut = s => ({
-  id: s.id, name: s.name, color: s.color, created: s.created,
+  id: s.id, name: s.name, color: s.color, icon: s.icon ?? null, created: s.created,
   examMode: !!s.examMode, examUntil: s.examUntil ?? null, examActive: examActive(s.examMode, s.examUntil),
 });
 const deckOut = d => ({ id: d.id, subjectId: d.subjectId, name: d.name, created: d.created });
@@ -258,7 +296,7 @@ route('PUT', '/api/settings', (_, body) => {
 route('POST', '/api/subjects', (_, body) => {
   const b = parseSubject(body);
   return tx(ALL, 'readwrite', async t => {
-    const s = { id: newId(), name: b.name.trim(), color: b.color, created: nowMs(),
+    const s = { id: newId(), name: b.name.trim(), color: b.color, icon: b.icon, created: nowMs(),
       examMode: !!b.examMode, examUntil: b.examUntil ?? null };
     await t.put('subjects', s);
     const pulled = examActive(s.examMode, s.examUntil) ? await pullForwardForExam(t, s.id) : 0;
@@ -274,7 +312,8 @@ route('PUT', '/api/subjects/([^/]+)', ([sid], body) => {
     const until = b.sent.has('examUntil') ? (b.examUntil ?? null) : (row.examUntil ?? null);
     if (mode && until !== null && until < isoDay()) throw invalid('A data da prova já passou.');
     const wasActive = examActive(row.examMode, row.examUntil);
-    const s = { ...row, name: b.name.trim(), color: b.color, examMode: mode, examUntil: until };
+    const icon = b.sent.has('icon') ? b.icon : (row.icon ?? null); // sem `icon` no corpo: mantém o atual
+    const s = { ...row, name: b.name.trim(), color: b.color, icon, examMode: mode, examUntil: until };
     await t.put('subjects', s);
     // só ao passar de inativo para ativo; renomear ou mudar a data com o modo já ativo não antecipa de novo
     const pulled = examActive(mode, until) && !wasActive ? await pullForwardForExam(t, sid) : 0;

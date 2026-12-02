@@ -142,12 +142,24 @@ function toast(msg){const t=document.createElement('div');t.className='toast';t.
 const isoDay=(t=Date.now())=>{const d=new Date(t);return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());};
 const ddmm=iso=>iso?iso.slice(8,10)+'/'+iso.slice(5,7):'';
 const examChip=s=>s&&s.examActive?`<span class="exam-chip">${ic('target')}Prova${s.examUntil?` · até ${ddmm(s.examUntil)}`:''}</span>`:'';
+// ícones prontos para a matéria (qualquer outro emoji pode ser digitado ou colado)
+const EMOJIS=[['📚','Livros'],['📖','Livro aberto'],['✏️','Lápis'],['📝','Anotações'],['🎓','Formatura'],['🧠','Cérebro'],
+  ['🧬','DNA'],['🔬','Microscópio'],['🧪','Tubo de ensaio'],['🩺','Estetoscópio'],['🦷','Dente'],['💊','Remédio'],
+  ['🫀','Coração anatômico'],['🦴','Osso'],['⚖️','Balança'],['🏛️','Tribunal'],['📜','Pergaminho'],['🧮','Ábaco'],
+  ['📐','Esquadro'],['💻','Computador'],['🌍','Planeta'],['🗺️','Mapa'],['🎨','Paleta de pintura'],['🎵','Música'],
+  ['🎭','Teatro'],['📷','Câmera'],['🗣️','Idiomas'],['💡','Ideia'],['⭐','Estrela'],['🌸','Flor de cerejeira'],
+  ['🎀','Laço'],['✨','Brilhos'],['💗','Coração rosa'],['🦋','Borboleta'],['🌷','Tulipa'],['🍓','Morango'],
+  ['🧁','Cupcake'],['🐱','Gatinho'],['🐶','Cachorrinho'],['☕','Café']];
 const EXAM_NOTE='Todos os cards desta matéria vão voltar para revisão todo dia, mesmo os que você já sabe. Use perto da prova. Ao desligar, ou depois da data da prova, os intervalos normais voltam sozinhos.';
-function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDelete}){return new Promise(res=>{
-  let col=color,examOn=!!(exam&&exam.examMode);
+function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,icon,onDelete}){return new Promise(res=>{
+  let col=color,examOn=!!(exam&&exam.examMode),ico=icon||'';const withIcon=icon!==undefined;
   const o=openModal(`<h3>${esc(title)}</h3>
     <div class="field"><label class="lb">Nome</label><input type="text" id="nm" maxlength="60"></div>
     ${withColor?`<div class="field"><label class="lb">Cor</label><div class="swatches">${COLORS.map(c=>`<div class="sw${c===col?' on':''}" style="--c:${c}" data-c="${c}" role="button" aria-label="Cor ${c}">${ic('check')}</div>`).join('')}<label class="sw sw-custom${COLORS.includes(col)?'':' on'}" title="Escolher outra cor" style="--c:${esc(col)}">${ic('check')}<input type="color" data-custom value="${esc(col)}" aria-label="Escolher outra cor"></label></div></div>`:''}
+    ${withIcon?`<div class="field"><span class="lb" id="ic-lb">Ícone</span>
+      <div class="emojis" role="radiogroup" aria-labelledby="ic-lb"><button type="button" class="emo emo-none" role="radio" data-ico="" aria-checked="${!ico}" aria-label="Sem ícone (mostra a inicial do nome)">Sem ícone</button>${EMOJIS.map(([e,l])=>`<button type="button" class="emo" role="radio" data-ico="${e}" aria-checked="${e===ico}" aria-label="${l}">${e}</button>`).join('')}</div>
+      <label class="lb" for="ic-in" style="margin-top:12px">Ou digite ou cole um emoji</label>
+      <input type="text" id="ic-in" class="ic-in" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex.: 🧑‍⚕️ (no iPad, use o teclado de emoji 🌐)" value="${esc(ico)}"></div>`:''}
     ${exam?`<div class="field exam"><div class="lbrow"><span class="lb" id="ex-lb">Modo prova</span><button type="button" class="switch" role="switch" aria-checked="${examOn}" aria-labelledby="ex-lb" data-exam></button></div>
       <div class="exam-on"${examOn?'':' hidden'}>
         <div class="note">${ic('alert')}<p>${EXAM_NOTE}</p></div>
@@ -158,8 +170,13 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDe
     <div class="row end">${onDelete?'<button class="btn danger left" data-x="del">Excluir</button>':''}<button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Salvar</button></div>`);
   const inp=$('#nm',o);inp.value=name;setTimeout(()=>inp.focus(),30);
   o.onClose=()=>res(null);
-  const submit=()=>{const v=inp.value.trim();if(!v){$('.err',o).textContent='Dê um nome.';return;}
+  const markIcon=()=>o.querySelectorAll('[data-ico]').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.ico===ico)));
+  const submit=async()=>{const v=inp.value.trim();if(!v){$('.err',o).textContent='Dê um nome.';return;}
     const out={name:v,color:col};
+    if(withIcon){
+      if(ico&&!(await local).validIcon(ico)){$('.err',o).textContent='O ícone precisa ser um emoji só.';$('#ic-in',o).focus();return;}
+      out.icon=ico||null;
+    }
     if(exam){
       const dt=$('#ex-date',o).value||null;
       if(examOn&&dt&&dt<isoDay()){$('.err',o).textContent='A data da prova já passou.';return;}
@@ -168,6 +185,7 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDe
     o.onClose=null;res(out);o.close();};
   inp.addEventListener('keydown',e=>{if(e.key==='Enter')submit()});
   o.addEventListener('input',e=>{
+    if(e.target.id==='ic-in'){ico=e.target.value.trim();markIcon();$('.err',o).textContent='';return;}
     const ci=e.target.closest('[data-custom]');if(!ci)return;
     col=ci.value;const lab=ci.parentElement;
     o.querySelectorAll('.sw').forEach(x=>x.classList.toggle('on',x===lab));
@@ -176,6 +194,8 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,onDe
   o.addEventListener('click',e=>{
     const sx=e.target.closest('[data-exam]');
     if(sx){examOn=!examOn;sx.setAttribute('aria-checked',String(examOn));$('.exam-on',o).hidden=!examOn;return;}
+    const em=e.target.closest('[data-ico]');
+    if(em){ico=em.dataset.ico;$('#ic-in',o).value=ico;markIcon();$('.err',o).textContent='';return;}
     const sw=e.target.closest('[data-c]');
     if(sw){col=sw.dataset.c;o.querySelectorAll('.sw').forEach(x=>x.classList.toggle('on',x===sw));return;}
     const b=e.target.closest('[data-x]');if(!b)return;
@@ -498,7 +518,7 @@ function viewHome(){
     <h2>Matérias</h2>
     ${list.length?`<div class="grid two">${list.map(s=>{
       const decks=S.decks.filter(d=>d.subjectId===s.id),q=queues(scopeCards({t:'m',id:s.id})),n=scopeCards({t:'m',id:s.id}).length;
-      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${esc(s.id)}">${ic('book','subj-deco')}<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
+      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${esc(s.id)}">${ic('book','subj-deco')}${s.icon?`<span class="subj-ini emo-ini" aria-hidden="true">${esc(s.icon)}</span>`:`<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>`}${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
     :emptyBox('book','Nenhuma matéria ainda','Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.')}
     <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button></div>
   </main>`;
@@ -507,7 +527,7 @@ function viewSubject(id){
   const s=subjectOf(id);if(!s)return null;
   const decks=S.decks.filter(d=>d.subjectId===id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const q=queues(scopeCards({t:'m',id}));
-  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${esc(s.id)}" aria-label="Excluir matéria">${ic('trash')}</button></header>
+  return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${s.icon?`<span class="h-emo" aria-hidden="true">${esc(s.icon)}</span>`:''}${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${esc(s.id)}" aria-label="Excluir matéria">${ic('trash')}</button></header>
   <main class="wrap">
     ${s.examActive?`<div class="exam-row">${examChip(s)}<span class="hint">Os cards desta matéria voltam todo dia.</span></div>`:''}
     <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${esc(id)}">Estudar matéria</a>`:''}</div>
@@ -703,10 +723,10 @@ app.addEventListener('click',async e=>{
       case 'backup-later':await BK.snoozeBackupReminder(3);await refreshBackupInfo();render();break;
       case 'show':await showAnswer();break;
       case 'rate':rate(+a.dataset.g);break;
-      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
+      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,icon:null,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
         if(r){const {pulledForward,...sub}=await api('POST','/api/subjects',r);S.subjects.push(sub);render();if(sub.examActive)toast('Modo prova ligado');}break;}
       case 'edit-subject':{const s=subjectOf(h[1]);if(!s)break;
-        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,withColor:true,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
+        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,icon:s.icon||null,withColor:true,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
         if(r){const was=s.examActive,{pulledForward:n=0,...sub}=await api('PUT','/api/subjects/'+s.id,r);Object.assign(s,sub);
           if(n)await loadState(); // os cards antecipados entram na fila e nos contadores de hoje
           render();if(sub.examActive&&!was)toast(n?`Modo prova ligado: ${n} ${n===1?'card volta':'cards voltam'} hoje`:'Modo prova ligado');}break;}

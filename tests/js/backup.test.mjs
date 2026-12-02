@@ -72,7 +72,7 @@ test('o arquivo tem o formato combinado', async () => {
   await seed();
   const d = await buildBackup();
   assert.equal(d.format, 'lembra-backup');
-  assert.equal(d.version, 1);
+  assert.equal(d.version, 2);
   assert.ok(!isNaN(Date.parse(d.exportedAt)));
   assert.equal(typeof d.appVersion, 'string');
   assert.deepEqual([d.settings.newPerDay, d.settings.retention], [33, 0.85]);
@@ -169,7 +169,7 @@ test('arquivos inválidos ou de versão desconhecida são recusados com mensagem
     ['isto não é json', /não é um backup/],
     ['{"a":1}', /não é um backup/],
     [JSON.stringify({ ...ok, format: 'outro' }), /não é um backup/],
-    [JSON.stringify({ ...ok, version: 2 }), /mais nova/],
+    [JSON.stringify({ ...ok, version: 3 }), /mais nova/],
     [JSON.stringify({ ...ok, version: 0 }), /danificado/],
     [JSON.stringify({ ...ok, cards: 'x' }), /danificado/],
     [JSON.stringify({ ...ok, decks: [{ ...ok.decks[0], subjectId: '00000000-0000-4000-8000-000000000000' }] }), /sem matéria/],

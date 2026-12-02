@@ -24,13 +24,16 @@ async function montarDados(page) {
   await page.getByRole('button', { name: 'Nova matéria' }).click();
   await modal(page).locator('#nm').fill('Anatomia');
   await modal(page).locator(`.sw[data-c="${COR}"]`).click();
+  await modal(page).getByRole('radio', { name: 'Cérebro' }).click();
+  await expect(modal(page).locator('#ic-in')).toHaveValue('🧠');
   await modal(page).getByRole('button', { name: 'Salvar' }).click();
 
   const materia = page.locator('.item.subj', { hasText: 'Anatomia' });
   await expect(materia).toBeVisible();
   await expect(materia).toHaveAttribute('style', new RegExp(`--c:\\s*${COR}`, 'i'));
+  await expect(materia.locator('.subj-ini')).toHaveText('🧠');
   await materia.click();
-  await expect(page.locator('h1')).toHaveText('Anatomia');
+  await expect(page.locator('h1')).toHaveText('🧠Anatomia');
 
   await page.getByRole('button', { name: 'Novo baralho' }).click();
   await modal(page).locator('#nm').fill('Nervos');
@@ -69,6 +72,8 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   expect(json.format).toBe('lembra-backup');
   expect([json.subjects.length, json.decks.length, json.cards.length, json.revlog.length]).toEqual([1, 1, 1, 1]);
   expect(json.subjects[0].color).toBe(COR);
+  expect(json.version).toBe(2);
+  expect(json.subjects[0].icon).toBe('🧠');
   await expect(modal(page).locator('#bk-status')).toContainText('Último backup: hoje');
   await modal(page).getByRole('button', { name: 'Fechar' }).click();
 
@@ -95,6 +100,7 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   await materia.click();
   await page.locator('.item.deck', { hasText: 'Nervos' }).click();
   await expect(page.locator('.crow[data-id]')).toHaveCount(1);
+  await expect(page.locator('h1')).toHaveText('Nervos');
   // o card voltou com o estado do estudo (nota "Bom"), não como novo
   await expect(page.locator('.crow[data-id]')).not.toContainText('novo', { ignoreCase: true });
 
@@ -135,4 +141,59 @@ test('arquivo de backup hostil (id com aspas/HTML) é recusado e nada muda', asy
   await page.goto('#/');
   await expect(page.locator('.item.subj')).toHaveCount(1);
   await expect(page.locator('.item.subj', { hasText: 'Anatomia' })).toContainText('1 baralho · 1 cards');
+});
+
+test('ícone da matéria: escolher na grade, digitar um emoji, recusar texto e voltar à inicial', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Nova matéria' }).click();
+  await modal(page).locator('#nm').fill('Saúde');
+  // "Sem ícone" vem marcado numa matéria nova
+  await expect(modal(page).getByRole('radio', { name: /Sem ícone/ })).toHaveAttribute('aria-checked', 'true');
+  await modal(page).getByRole('radio', { name: 'Flor de cerejeira' }).click();
+  await expect(modal(page).getByRole('radio', { name: 'Flor de cerejeira' })).toHaveAttribute('aria-checked', 'true');
+  await expect(modal(page).getByRole('radio', { name: /Sem ícone/ })).toHaveAttribute('aria-checked', 'false');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  const card = page.locator('.item.subj', { hasText: 'Saúde' });
+  await expect(card.locator('.subj-ini')).toHaveText('🌸');
+
+  // editar: digitar/colar um emoji com ZWJ
+  await card.click();
+  await expect(page.locator('h1 .h-emo')).toHaveText('🌸');
+  await page.locator('[data-a=edit-subject]').click();
+  await expect(modal(page).locator('#ic-in')).toHaveValue('🌸');
+  await modal(page).locator('#ic-in').fill('👩‍⚕️');
+  await expect(modal(page).getByRole('radio', { name: 'Flor de cerejeira' })).toHaveAttribute('aria-checked', 'false');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.locator('h1 .h-emo')).toHaveText('👩‍⚕️');
+
+  // texto comum ou vários emojis não passam
+  for (const ruim of ['abc', '📚📚', '<b>']) {
+    await page.locator('[data-a=edit-subject]').click();
+    await modal(page).locator('#ic-in').fill(ruim);
+    await modal(page).getByRole('button', { name: 'Salvar' }).click();
+    await expect(modal(page).locator('.err')).toHaveText('O ícone precisa ser um emoji só.');
+    await modal(page).getByRole('button', { name: 'Cancelar' }).click();
+  }
+  await expect(page.locator('h1 .h-emo')).toHaveText('👩‍⚕️');
+
+  // "Sem ícone" volta a mostrar a inicial
+  await page.locator('[data-a=edit-subject]').click();
+  await modal(page).getByRole('radio', { name: /Sem ícone/ }).click();
+  await expect(modal(page).locator('#ic-in')).toHaveValue('');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.locator('h1 .h-emo')).toHaveCount(0);
+  await page.goto('#/');
+  await expect(page.locator('.item.subj', { hasText: 'Saúde' }).locator('.subj-ini')).toHaveText('S');
+
+  // a grade é navegável por teclado e cada opção tem 44px
+  await page.locator('.item.subj', { hasText: 'Saúde' }).click();
+  await page.locator('[data-a=edit-subject]').click();
+  // o modal foca o campo Nome logo depois de abrir; espera isso antes de mover o foco
+  await expect(modal(page).locator('#nm')).toBeFocused();
+  const box = await modal(page).getByRole('radio', { name: 'Gatinho' }).boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await modal(page).getByRole('radio', { name: 'Gatinho' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(modal(page).locator('#ic-in')).toHaveValue('🐱');
 });

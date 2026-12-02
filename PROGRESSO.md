@@ -312,6 +312,34 @@ bash test-e2e.sh --headed              # vendo as janelas
   `main` (mesmos títulos: modo prova, tema, paleta, app 100% no navegador...), mais um merge e o commit "Correções:
   salvar espera upload de imagens, cadastro fechado no modo teste, README sem 0.0.0.0". Conferir antes de apagar.
 
+## Passo 6 (02/12/2026): ícone (emoji) da matéria e backup versão 2
+
+- **Dados:** matérias ganharam o campo opcional `icon` (um emoji ou `null`; registro antigo sem o campo = `null`).
+  O banco não mudou de versão. `subjectOut` devolve `icon`; `POST`/`PUT /api/subjects` aceitam `icon`. No `PUT`,
+  sem `icon` no corpo o ícone atual fica; `null` ou texto vazio tiram o ícone (volta a inicial).
+- **Validação** (`validIcon` em `static/local-api.js`): exatamente um grafema (`Intl.Segmenter`), feito só de
+  caracteres de emoji (`\p{Extended_Pictographic}`, tom de pele, ZWJ, seletor de variação, keycap, tags), com
+  pelo menos um pictográfico, ou uma bandeira (dois indicadores regionais: 🇧🇷). Até 16 unidades UTF-16 (cabe
+  👩‍⚕️, 🏳️‍🌈, 👨‍👩‍👧‍👦). Qualquer outra coisa → o mesmo 422 "Dados inválidos.". Sem `Intl.Segmenter`
+  (Safari < 14.1) há uma contagem aproximada que concorda nos casos comuns. Keycaps (1️⃣) não contam como emoji.
+- **Tela:** o editor da matéria tem a seção "Ícone": 40 emojis prontos (estudo, saúde, ciências, direito, artes e
+  alguns fofos), "Sem ícone" e um campo para digitar ou colar qualquer emoji (no iPad, pelo teclado de emoji 🌐).
+  Botões de 44px com `role=radio`/`aria-checked`, `aria-label` em português e foco visível. O emoji aparece no
+  lugar da inicial no card da matéria e antes do nome no topo da tela da matéria, sempre via `esc()`.
+  Medido no WebKit: o emoji ocupa ~27×36 px dentro do quadrado de 48 px (não corta). "Sem ícone" tem contraste
+  11,8:1 (claro) e 12,7:1 (escuro). Emojis desenhados em preto (🩺 🎵 ⚖️) ficam discretos no tema escuro (é a cor
+  do emoji). Capturas em `design/capturas/icone-*.png` (390 px e iPad, claro e escuro; ficam só no Mac).
+- **Backup: o formato agora é a versão 2.** Única diferença: `subjects[].icon`. Exportar sempre gera 2; importar
+  aceita 1 e 2. Num arquivo versão 1 o campo `icon` não pode existir (sinal de arquivo forjado); na versão 2 vale a
+  mesma regra da tela. `applyBackup` grava `icon` (lista branca). Um app antigo (que só conhece a 1) recusa o
+  arquivo novo com "foi feito por uma versão mais nova do Lembra. Atualize o app" — conferido num teste com uma
+  cópia congelada do `backup.js` antigo (`tests/js/fixtures/backup-v1-app.mjs`). Ou seja: depois de publicar,
+  quem tiver o app antigo aberto em outro aparelho precisa tocar em "Atualizar" antes de importar um backup novo.
+- **Backend Python:** ainda não tem `icon` (continua guardado; entra quando a sincronização for feita).
+- **Testes:** `tests/js/icon.test.mjs` (validação, criar/editar, inválidos, backup v1/v2, ícone hostil, exportar →
+  importar, app antigo recusando). O e2e ganhou o fluxo de escolher na grade, digitar 👩‍⚕️, recusar texto e voltar à
+  inicial. JS 51/51, pytest 44/44, e2e 6/6 (3 roteiros × WebKit e Chromium).
+
 ## Backend Python e detalhes locais (movido do README)
 
 O backend FastAPI + SQLite fica guardado para uma sincronização futura; a tela não usa.
