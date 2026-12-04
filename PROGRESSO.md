@@ -1,6 +1,7 @@
 # Lembra — onde paramos
 
-Última sessão: terça, 01/12/2026 (passos 1, 2 e 3 concluídos).
+Última sessão: quarta, 02/12/2026 (passos 1 a 8 concluídos; o último foi a lixeira). Conferido em 04/12/2026:
+`main` = `origin/main` (`4b1db98`), nada pendente.
 
 **App publicado em https://lembra-app.github.io/** (repositório público `lembra-app/lembra-app.github.io`, GitHub Pages). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
@@ -25,7 +26,8 @@ Parar: `Ctrl+C`. Tudo fica dentro desta pasta (`.venv/`, `.python/`, `.tools/`, 
 ## Arquitetura (desde 01/12/2026): o app roda 100% no navegador
 
 O app roda inteiro no aparelho da usuária (iPad, às vezes iPhone), **sem servidor**: os dados ficam no
-navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (feito). O passo 2 (PWA, offline, backup, iPad) está logo abaixo; falta o passo 3: publicar `static/`.
+navegador, no IndexedDB (banco `lembra`). Os passos 2 (PWA, offline, backup, iPad) e 3 (publicação de `static/`
+no GitHub Pages) estão mais abaixo.
 
 - A tela não foi reescrita: o `api(method, path, body)` do `app.js` chama `static/local-api.js`, que
   responde às **mesmas rotas `/api/...` e com os mesmos JSONs** do `app/main.py` (mesmas validações e
@@ -82,7 +84,7 @@ navegador, no IndexedDB (banco `lembra`). Passo 1 de 3 (feito). O passo 2 (PWA, 
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- 43 testes Python (`pytest`) e 18 testes em JS (`bash test-js.sh`, no Node) passando.
+- Testes (contagem do passo 8): JS 74/74 (`bash test-js.sh`), pytest 44/44 (`bash test-py.sh`) e e2e 14/14 (`bash test-e2e.sh`).
 
 ## Identidade visual
 
@@ -136,11 +138,15 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Conferir a primeira publicação na aba Actions e abrir https://lembra-app.github.io/ no iPad (instalar, offline, backup).
-2. Testar com a usuária no iPad e no iPhone (`bash dev.sh --lan`, depois `http://<IP-do-Mac>:8000`).
-3. Mais tarde: sincronização entre aparelhos usando o backend Python guardado.
-4. Salvar o roteiro de teste ponta a ponta da tela (Playwright) em `tests/`.
-5. Ideias em aberto: cards de lacuna (cloze), estatísticas, importar CSV/Anki, IA para gerar cards, modo offline, fuzz nos intervalos.
+1. Conferir na aba Actions se a publicação do último push (lixeira, `4b1db98`) terminou e abrir
+   https://lembra-app.github.io/ no iPad (instalar, offline, backup, lixeira). Não há `gh` neste Mac.
+2. Testar com a usuária no iPad e no iPhone (pelo endereço publicado, ou `bash dev.sh --lan` e `http://<IP-do-Mac>:8000`).
+3. Conferir a branch `claude/project-review-ac9127` (12 commits fora da `main`, ver passo 5) e decidir se apaga.
+   As branches `claude/emoji-materia`, `claude/estatisticas` e `claude/lixeira` já estão na `main`.
+4. Mais tarde: sincronização entre aparelhos usando o backend Python guardado. Ele ainda não tem ícone da matéria,
+   estatísticas nem lixeira.
+5. Ideias em aberto: cards de lacuna (cloze), importar CSV/Anki, IA para gerar cards, fuzz nos intervalos.
+   (Já feitos: testes de tela com Playwright no passo 5, modo offline no passo 2, estatísticas no passo 7.)
 
 ## Mapa do código
 
@@ -152,7 +158,9 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `app/main.py` — backend Python (guardado para sync futura; hoje só serve os arquivos da tela no `dev.sh`)
 - `app/scheduler.py` — FSRS-4.5 (Python)
 - `app/db.py` — esquema SQLite e migrações
-- `static/index.html` — estrutura da página (head, manifest, ícone); carrega o CSS e o JS com `?v=` para não pegar cache velho
+- `static/index.html` — estrutura da página (head, CSP, manifest, ícone); caminhos relativos, sem `?v=` (o cache é do service worker)
+- `static/backup.js` — exportar/validar/importar o backup `.lembra` · `static/pwa.js` + `static/sw.js` — instalação, offline e "Nova versão"
+- `static/theme.js` — tema sem piscar e anti-iframe · `tests/e2e/` — testes de tela (Playwright)
 - `static/style.css` — todo o visual (paleta, fontes, tema claro/escuro, layout, animações)
 - `static/fonts/` — Fredoka e Nunito (woff2) + licenças OFL
 - `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, imagens locais)
