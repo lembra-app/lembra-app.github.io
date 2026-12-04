@@ -1,7 +1,7 @@
 # Lembra — onde paramos
 
-Última sessão: sexta, 04/12/2026 (passos 1 a 9 concluídos; o último foi a tela "Sessão concluída" com parabéns,
-sequência de dias e backup). Tudo publicado na `main`.
+Última sessão: sexta, 04/12/2026 (passos 1 a 10 concluídos; os últimos foram a tela "Sessão concluída" com parabéns,
+sequência de dias e backup, e a comemoração com confete e fogos). Tudo publicado na `main`.
 
 **App publicado em https://lembra-app.github.io/** (repositório público `lembra-app/lembra-app.github.io`, GitHub Pages). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
@@ -84,7 +84,7 @@ no GitHub Pages) estão mais abaixo.
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- Testes (contagem do passo 9): JS 82/82 (`bash test-js.sh`), pytest 44/44 (`bash test-py.sh`) e e2e 18/18 (`bash test-e2e.sh`).
+- Testes (contagem do passo 10): JS 88/88 (`bash test-js.sh`), pytest 44/44 (`bash test-py.sh`) e e2e 24/24 (`bash test-e2e.sh`).
 
 ## Identidade visual
 
@@ -138,12 +138,12 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Conferir na aba Actions se a publicação do passo 9 terminou e abrir https://lembra-app.github.io/ no iPad
-   (tocar em "Atualizar", estudar até o fim, conferir a mensagem e o "Fazer backup agora" com a folha de compartilhar
-   de verdade). Não há `gh` neste Mac.
+1. Conferir na aba Actions se a publicação do passo 10 terminou e abrir https://lembra-app.github.io/ no iPad
+   (tocar em "Atualizar", estudar até o fim, ver a comemoração, a mensagem e o "Fazer backup agora" com a folha de
+   compartilhar de verdade). Não há `gh` neste Mac.
 2. Testar com a usuária no iPad e no iPhone (pelo endereço publicado, ou `bash dev.sh --lan` e `http://<IP-do-Mac>:8000`).
 3. Conferir a branch `claude/project-review-ac9127` (12 commits fora da `main`, ver passo 5) e decidir se apaga.
-   As branches `claude/emoji-materia`, `claude/estatisticas`, `claude/lixeira` e `claude/sessao-concluida` já estão na `main`.
+   As branches `claude/emoji-materia`, `claude/estatisticas`, `claude/lixeira`, `claude/sessao-concluida` e `claude/confete` já estão na `main`.
 4. Mais tarde: sincronização entre aparelhos usando o backend Python guardado. Ele ainda não tem ícone da matéria,
    estatísticas nem lixeira.
 5. Ideias em aberto: cards de lacuna (cloze), importar CSV/Anki, IA para gerar cards, fuzz nos intervalos.
@@ -163,6 +163,7 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `static/backup.js` — exportar/validar/importar o backup `.lembra` · `static/pwa.js` + `static/sw.js` — instalação, offline e "Nova versão"
 - `static/theme.js` — tema sem piscar e anti-iframe · `tests/e2e/` — testes de tela (Playwright)
 - `static/mensagens.js` — mensagens de parabéns da tela "Sessão concluída" (passo 9)
+- `static/confete.js` — comemoração com confete e fogos nessa mesma tela (passo 10)
 - `static/style.css` — todo o visual (paleta, fontes, tema claro/escuro, layout, animações)
 - `static/fonts/` — Fredoka e Nunito (woff2) + licenças OFL
 - `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, imagens locais)
@@ -519,6 +520,74 @@ Vale quando a sessão termina com pelo menos um card revisado (`study.done > 0` 
 - **Capturas:** `design/capturas/sessao-concluida-*.png` (390 px, iPad e 1280 px, claro e escuro): três mensagens
   diferentes, com sequência, com o botão e com "Backup feito ✓". O script que gera e mede fica em
   `design/capturas-sessao.mjs` (fora do git).
+
+## Passo 10 (04/12/2026): comemoração com confete e fogos
+
+Quando a tela de parabéns do passo 9 aparece, um `<canvas>` por cima da tela mostra confete e fogos por ~3 s e some.
+
+- **Arquivo:** `static/confete.js` (módulo ES, sem dependências, carregado com `import()` como o `mensagens.js`; se
+  não carregar, a tela segue sem animação). Sem som e sem vibração.
+  - **Parte pura** (testada no Node, sem DOM): `createParticles({ width, height, rng })`, `step(partículas, dt, altura)`
+    (gravidade, atrito do ar, rotação, vida), `alpha(p)` (opacidade) e `isFinished(partículas)`.
+  - **Parte de DOM:** `launchCelebration()` cria o canvas `position:fixed; inset:0; pointer-events:none;
+    aria-hidden="true"; z-index:40` (acima do conteúdo e do cabeçalho, abaixo de modais 50, avisos 80 e "Nova versão"
+    90), anima com `requestAnimationFrame` e, ao terminar, cancela o rAF, tira os ouvintes e remove o canvas.
+    Devolve `cancel()`.
+- **Efeito:**
+  - **Confete:** dois canhões, um em cada canto de baixo, atirando para cima e para dentro (55° a 80°).
+    Retângulos que "viram" no ar, círculos pequenos e alguns corações (path no canvas). Gravidade, atrito, rotação e
+    um leve balanço; somem nos últimos 30% da vida.
+  - **Fogos:** 3 explosões pequenas na metade de cima, começando nos primeiros 1,5 s, com faíscas radiais de rastro
+    curto e fade.
+  - **Cores:** `#F8C8DC`, `#F2A7C6`, `#D6578C`, lilás `#CDB8F0`, pêssego `#FFD8B8` e dourado suave `#FFE08A`, sem
+    branco. Conferido nas capturas no fundo branco e no escuro.
+  - A física é medida em alturas de tela, então a animação fica igual no iPhone e no iPad. Girar ou redimensionar no
+    meio só ajusta o tamanho do canvas e não muda as trajetórias.
+- **Parâmetros ajustáveis** (`PARAMS` no topo do `confete.js`):
+  - `perCannonSmall` 70 (até 480 px) e `perCannonLarge` 120 (a partir de 768 px), proporcional entre eles. São
+    dois canhões: 140 peças no iPhone e 240 no iPad;
+  - `bursts` 3 e `sparksPerBurst` 26; `burstWindow` 1,5 s;
+  - `gravity` 1,1 (alturas de tela/s²), `drag` 1,6 e `sparkDrag` 2,6 (por s);
+  - `fadeFrom` 0,7; `maxSeconds` 3,2; `maxDpr` 2 (devicePixelRatio máximo).
+  - As cores ficam em `COLORS`.
+- **Regras de disparo (`static/app.js`):**
+  - `celebrate()` roda **uma vez por sessão de estudo** (`study.celebrated`), só com `study.done > 0` e fila vazia.
+    Os redesenhos da mesma tela (a sequência de dias que chega, o toque no backup) não disparam de novo nem
+    reiniciam. "Tudo em dia!" nunca comemora.
+  - Sair da tela (`hashchange`, inclusive pelo "Voltar") cancela; fechar a aba (`pagehide`) também.
+  - Com `document.hidden` a animação pausa (cancela o rAF). Ao voltar, retoma de onde parou; o `dt` é limitado a
+    0,1 s, então nada "pula".
+  - **Reduzir movimento** (`prefers-reduced-motion: reduce`): `launchCelebration` não faz nada (nenhum canvas).
+- **Desempenho**, medido no WebKit com a tela do iPad (820×1180, devicePixelRatio 2, 318 partículas), 5 rodadas
+  da animação inteira:
+  - física + desenho: ~1,0 ms por quadro em média e no máximo 2 ms;
+  - intervalo entre quadros: 16,7 ms em média, p95 17–18 ms (60 fps estáveis, ~188 quadros em ~3,1 s);
+  - não foi preciso reduzir partículas. A medida é no Mac; num iPad de verdade vale olhar a primeira vez.
+  - Script: `design/confete-medir.mjs` (fora do git; também tira as capturas).
+- **Sem mudanças** no banco (versão 3), no backup (versão 2) e no backend Python.
+- **Testes:**
+  - `tests/js/confete.test.mjs`:
+    - mesmo `rng` = mesmas partículas (antes e depois da física);
+    - contagem que cresce com a largura (70/120 por canhão);
+    - formas, direções de saída, fogos na metade de cima e nos primeiros 1,5 s;
+    - cores só da paleta e sem branco;
+    - a física termina entre 2 e ~3,2 s com 120, 60, 30 e 10 fps;
+    - nenhum NaN, nem com `dt` absurdo, tela 0 ou `rng` ruim;
+    - fade só nos últimos 30%;
+    - no-op sem `window` e com "reduzir movimento".
+  - E2E:
+    - o canvas `aria-hidden` (fixo, sem pegar toques, z-index 40) aparece e some em menos de 4,5 s;
+    - "Fazer backup agora" e "Voltar" funcionam durante a animação, e o "Voltar" a encerra;
+    - os redesenhos (backup, sequência de dias, hashchange) não trazem um segundo canvas (um `MutationObserver`
+      conta os canvas criados);
+    - nada com `reducedMotion: 'reduce'` emulado e nada em "Tudo em dia!".
+  - **Totais:** JS 88/88, pytest 44/44, e2e 24/24. Depois, mais 4 rodadas com `--repeat-each=3` (288 testes de tela)
+    sem falha.
+  - **Instabilidade antiga:** nas primeiras rodadas, testes de tela que **não passam pela comemoração** (ícone da
+    matéria, estatísticas vazias, lixeira) falharam de vez em quando no WebKit, sempre em passos de modal da
+    `montarDados` ou do editor de ícone. A versão anterior (passo 9, sem confete) também falhou 1 vez em 4 rodadas.
+    Não consegui reproduzir de novo para achar a causa. Se voltar, o trace fica em `test-results/`.
+- **Capturas:** `design/capturas/confete-{1,2,3}-{390,ipad}-{claro,escuro}.png`, em 0,45 s, 1,1 s e 2,2 s.
 
 ## Backend Python e detalhes locais (movido do README)
 

@@ -10,7 +10,15 @@ const COR = '#d6457a';
 // automatizar, então aqui o navegador "não tem" e o app cai no download, que o Playwright captura.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => { try { delete Navigator.prototype.canShare; delete Navigator.prototype.share; } catch (e) {} });
+  // conta quantas vezes a comemoração (canvas de confete) foi posta na tela
+  await page.addInitScript(() => {
+    window.__fx = 0;
+    new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeName === 'CANVAS') window.__fx++; })
+      .observe(document, { childList: true, subtree: true });
+  });
 });
+
+const fxCount = (page) => page.evaluate(() => window.__fx);
 
 const modal = (page) => page.locator('.ovl .modal').last();
 
@@ -436,5 +444,63 @@ test('sessão concluída: sequência de dias aparece a partir de 2 dias', async 
   await estudarUm(page);
   await conferirParabens(page, 'Você finalizou os cards de hoje!');
   await expect(page.locator('.done-streak')).toHaveText('🔥 2 dias seguidos');
+  expect(await fxCount(page)).toBe(1); // o redesenho com a sequência não traz um segundo canvas
   await expect(page.locator('.done-streak span[aria-hidden=true]')).toHaveText('🔥');
+});
+
+test('comemoração: canvas decorativo some em ~3 s, não bloqueia toques e dispara uma vez por sessão', async ({ page }) => {
+  await montarDados(page);
+  await novoCard(page, 'Pergunta 2', 'Resposta 2');
+  await page.getByRole('link', { name: 'Estudar', exact: true }).click();
+  await estudarUm(page);
+  await expect(page.locator('.flash')).toBeVisible(); // ainda há card: nada de comemoração
+  expect(await fxCount(page)).toBe(0);
+  await estudarUm(page);
+  await expect(page.locator('.done h2')).toBeVisible();
+  const fx = page.locator('canvas.celebration');
+  await expect(fx).toHaveCount(1);
+  await expect(fx).toHaveAttribute('aria-hidden', 'true');
+  const estilo = await fx.evaluate((c) => { const s = getComputedStyle(c); return [s.position, s.pointerEvents, s.zIndex]; });
+  expect(estilo).toEqual(['fixed', 'none', '40']);
+  const t0 = Date.now();
+
+  // durante a animação o botão de backup continua clicável (o canvas não pega toques)
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Fazer backup agora' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/\.lembra$/);
+  await expect(page.locator('.done-bk.ok')).toHaveText('Backup feito ✓');
+  // sequência de dias e backup redesenham a tela, mas não disparam outra comemoração
+  await expect(fx).toHaveCount(0, { timeout: 4500 });
+  expect(Date.now() - t0).toBeLessThan(4500);
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  await page.waitForTimeout(300);
+  expect(await fxCount(page)).toBe(1);
+  await expect(fx).toHaveCount(0);
+
+  // "Tudo em dia!" (nada estudado nesta sessão) nunca comemora
+  await page.goto('#/study/all');
+  await expect(page.getByRole('heading', { name: 'Tudo em dia!' })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await fxCount(page)).toBe(1);
+});
+
+test('comemoração: "Voltar" funciona durante a animação e sair da tela a encerra', async ({ page }) => {
+  await montarDados(page);
+  await page.getByRole('link', { name: 'Estudar', exact: true }).click();
+  await estudarUm(page);
+  await expect(page.locator('canvas.celebration')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Voltar' }).click();
+  await expect(page.locator('h1')).toHaveText('Nervos');
+  await expect(page.locator('canvas.celebration')).toHaveCount(0);
+  expect(await fxCount(page)).toBe(1);
+});
+
+test('comemoração: com "reduzir movimento" não aparece canvas nenhum', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await montarDados(page);
+  await page.getByRole('link', { name: 'Estudar', exact: true }).click();
+  await estudarUm(page);
+  await expect(page.locator('.done h2')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await fxCount(page)).toBe(0);
+  await expect(page.getByRole('button', { name: 'Fazer backup agora' })).toBeVisible();
 });

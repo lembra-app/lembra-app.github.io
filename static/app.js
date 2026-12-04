@@ -66,6 +66,15 @@ let BK=null,backupInfo={last:null,snoozeUntil:null};
 const refreshBackupInfo=async()=>{try{backupInfo=await BK.getBackupInfo();}catch(e){}};
 const msgP=import('./mensagens.js');
 let MSG=null; // mensagens de parabéns da tela "Sessão concluída" (sem elas, fica o título antigo)
+const fxP=import('./confete.js');
+let FX=null,stopFx=null; // comemoração (confete e fogos); sem o módulo, a tela segue sem animação
+function celebrate(){
+  if(study.celebrated)return; // uma vez por sessão: redesenhos (sequência, backup) não disparam de novo
+  study.celebrated=true;
+  if(!FX)return;
+  try{stopFx=FX.launchCelebration();}catch(e){console.error(e);}
+}
+function stopCelebration(){if(stopFx){try{stopFx();}catch(e){}stopFx=null;}}
 async function api(method,url,body){
   const L=await local;
   const r=await L.handle(method,url,body);
@@ -846,6 +855,7 @@ function viewStudy(h){
     const future=scopeCards(sc).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
     const next=future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:'';
     if(!study.done)return `<div class="study">${head}<main class="stage"><div class="done"><span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>${next}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
+    queueMicrotask(celebrate); // depois de a tela de parabéns estar no lugar
     return `<div class="study">${head}<main class="stage"><div class="done">${doneHTML(sc)}${next}${doneStreak()}${doneBackup()}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
   }
   const pv=g=>study.pv&&study.pv[g]!=null?fmtIvl(study.pv[g]):'…';
@@ -974,7 +984,7 @@ document.addEventListener('keydown',e=>{
   if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!study.showing)showAnswer();else rate(3);}
   else if(study.showing&&'1234'.includes(e.key)&&e.key)rate(+e.key);
 });
-window.addEventListener('hashchange',()=>{window.scrollTo(0,0);if(curHash()[0]==='lixeira')trash.data=null;render();});
+window.addEventListener('hashchange',()=>{stopCelebration();window.scrollTo(0,0);if(curHash()[0]==='lixeira')trash.data=null;render();});
 
 // ---------- início ----------
 (async function init(){
@@ -983,6 +993,7 @@ window.addEventListener('hashchange',()=>{window.scrollTo(0,0);if(curHash()[0]==
   catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
   try{BK=await backupP;await refreshBackupInfo();}catch(e){console.error(e);}
   try{MSG=await msgP;}catch(e){console.error(e);}
+  try{FX=await fxP;}catch(e){console.error(e);}
   ready=true;render();
   // lixeira: apaga de vez o que passou de 30 dias (ao abrir e a cada hora); as URLs das imagens são revogadas pelo aviso
   const purge=()=>local.then(L=>L.purgeExpiredTrash()).then(r=>{if(r.removed){trash.data=null;if(curHash()[0]==='lixeira')render();}}).catch(e=>console.error(e));
