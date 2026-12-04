@@ -6,7 +6,7 @@ import { handle } from '../../static/local-api.js';
 import { tx, closeDB, openDB, DB_NAME, DB_VERSION } from '../../static/store.js';
 import {
   buildBackup, parseBackup, applyBackup, BackupError, reminderDue, daysAgoText, markBackupDone, getBackupInfo,
-  snoozeBackupReminder, backupFileName,
+  snoozeBackupReminder, backupFileName, REMINDER_DAYS,
 } from '../../static/backup.js';
 
 const STORES = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings'];
@@ -332,9 +332,14 @@ test('lembrete de backup: só com cards e passados 7 dias; "Depois" esconde por 
   const day = 86_400_000, now = Date.now();
   assert.equal(reminderDue({ last: null, snoozeUntil: null }, 0, now), false);       // sem cards
   assert.equal(reminderDue({ last: null, snoozeUntil: null }, 5, now), true);        // nunca
-  assert.equal(reminderDue({ last: now - 3 * day, snoozeUntil: null }, 5, now), false);
-  assert.equal(reminderDue({ last: now - 8 * day, snoozeUntil: null }, 5, now), true);
-  assert.equal(reminderDue({ last: now - 8 * day, snoozeUntil: now + day }, 5, now), false);
+  assert.equal(REMINDER_DAYS, 3);
+  assert.equal(reminderDue({ last: now - 2 * day, snoozeUntil: null }, 5, now), false);      // 2 dias: ainda não
+  assert.equal(reminderDue({ last: now - 3 * day, snoozeUntil: null }, 5, now), false);      // exatamente 3: ainda não
+  assert.equal(reminderDue({ last: now - 3 * day - 1, snoozeUntil: null }, 5, now), true);   // passou de 3
+  assert.equal(reminderDue({ last: now - 4 * day, snoozeUntil: null }, 5, now), true);       // 4 dias: sim
+  assert.equal(reminderDue({ last: now - 4 * day, snoozeUntil: now + day }, 5, now), false); // "Depois" ativo
+  assert.equal(reminderDue({ last: now - 4 * day, snoozeUntil: now - 1 }, 5, now), true);    // "Depois" venceu
+  assert.equal(reminderDue({ last: null, snoozeUntil: now + day }, 5, now), false);          // nunca, mas com "Depois"
   assert.equal(daysAgoText(null), 'nunca');
   assert.equal(daysAgoText(now - 3 * day, now), 'há 3 dias');
   assert.equal(daysAgoText(now - day, now), 'há 1 dia');

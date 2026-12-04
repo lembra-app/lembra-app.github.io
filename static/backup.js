@@ -302,11 +302,13 @@ export async function getBackupInfo() {
 export const markBackupDone = (t = Date.now()) => setMeta('lastBackup', t);
 export const snoozeBackupReminder = (days = 3) => setMeta('backupSnoozeUntil', Date.now() + days * 86_400_000);
 
-/** Precisa mostrar o lembrete? Só com cards, último backup há mais de 7 dias (ou nunca) e sem "Depois" ativo. */
+/** Dias sem backup até a tela inicial lembrar. */
+export const REMINDER_DAYS = 3;
+/** Precisa mostrar o lembrete? Só com cards, último backup há mais de REMINDER_DAYS dias (ou nunca) e sem "Depois" ativo. */
 export function reminderDue(info, cardCount, now = Date.now()) {
   if (!cardCount) return false;
   if (info.snoozeUntil && info.snoozeUntil > now) return false;
-  return !info.last || now - info.last > 7 * 86_400_000;
+  return !info.last || now - info.last > REMINDER_DAYS * 86_400_000;
 }
 
 export function daysAgoText(last, now = Date.now()) {

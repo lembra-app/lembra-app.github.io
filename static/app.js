@@ -64,6 +64,8 @@ local.then(L=>L.onImagesDeleted(forgetMedia),()=>{});
 const backupP=import('./backup.js');
 let BK=null,backupInfo={last:null,snoozeUntil:null};
 const refreshBackupInfo=async()=>{try{backupInfo=await BK.getBackupInfo();}catch(e){}};
+const msgP=import('./mensagens.js');
+let MSG=null; // mensagens de parabéns da tela "Sessão concluída" (sem elas, fica o título antigo)
 async function api(method,url,body){
   const L=await local;
   const r=await L.handle(method,url,body);
@@ -793,6 +795,41 @@ function viewDeck(id){
     <div id="cards" style="margin-top:12px">${cardRows(id)}</div>
   </main>`;
 }
+// ---------- "Sessão concluída": parabéns, sequência de dias e backup ----------
+const LAST_MSG_KEY='lembra-ultima-frase';
+/** Texto com os emojis marcados como decorativos (o leitor de tela lê só as palavras). */
+const emoHTML=t=>MSG?MSG.splitEmoji(t).map(p=>p.emoji?`<span aria-hidden="true">${esc(p.text)}</span>`:esc(p.text)).join(''):esc(t);
+function doneHTML(sc){
+  if(!study.msg&&MSG){ // sorteada uma vez por sessão, sem repetir a da vez anterior
+    let last=null;try{const v=localStorage.getItem(LAST_MSG_KEY);if(v!=null&&/^\d+$/.test(v))last=+v;}catch(e){}
+    study.msg=MSG.pickDoneMessage(last);
+    try{localStorage.setItem(LAST_MSG_KEY,String(study.msg.index));}catch(e){}
+  }
+  if(study.streak===undefined)loadDoneStreak();
+  const n=study.done,revisou=`<p>Você revisou <b>${n}</b> ${n===1?'card':'cards'} agora.</p>`;
+  if(!study.msg)return `<span class="done-ico">${ic('sparkles')}</span><h2>Sessão concluída</h2>${revisou}`;
+  return `<span class="done-ico">${ic('sparkles')}</span><h2 class="done-t">${emoHTML(study.msg.t)}</h2><p class="done-scope">${esc(MSG.scopeLine(sc.t))}</p><p class="done-s">${emoHTML(study.msg.s)}</p>${revisou}`;
+}
+/** Sequência de dias (rota /api/stats, sem filtro): busca uma vez; sem dado ou erro, a tela segue sem ela. */
+async function loadDoneStreak(){
+  const key=study.key;study.streak=null;
+  try{
+    const d=await api('GET','/api/stats');
+    if(study.key!==key)return;
+    study.streak=d&&d.streak&&Number.isInteger(d.streak.current)?d.streak.current:0;
+    if(location.hash===key&&!study.cardId)render();
+  }catch(e){console.error(e);if(study.key===key)study.streak=0;}
+}
+function doneStreak(){
+  const t=MSG&&study.streak?MSG.streakText(study.streak):'';
+  return t?`<p class="done-streak">${emoHTML(t)}</p>`:'';
+}
+function doneBackup(){
+  if(!BK||!S.cards.length)return '';
+  if(study.backedUp)return `<p class="done-bk ok" role="status">Backup feito ✓</p>`;
+  if(backupInfo.last&&study.lastRateAt&&backupInfo.last>=study.lastRateAt)return `<p class="done-bk ok">Backup em dia ✓</p>`;
+  return `<div class="done-bk"><p>Quer guardar um backup dos seus cards?</p><button type="button" class="btn soft" data-a="done-backup">Fazer backup agora</button></div>`;
+}
 function viewStudy(h){
   const sc=h[1]==='all'?{t:'all'}:{t:h[1],id:h[2]};
   if(sc.t==='m'&&!subjectOf(sc.id))return null;
@@ -808,9 +845,8 @@ function viewStudy(h){
   if(!card){
     const future=scopeCards(sc).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
     const next=future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:'';
-    return `<div class="study">${head}<main class="stage"><div class="done">${study.done
-      ?`<span class="done-ico">${ic('sparkles')}</span><h2>Sessão concluída</h2><p>Você revisou <b>${study.done}</b> ${study.done===1?'card':'cards'} agora. Muito bem!</p>`
-      :`<span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>`}${next}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
+    if(!study.done)return `<div class="study">${head}<main class="stage"><div class="done"><span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>${next}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
+    return `<div class="study">${head}<main class="stage"><div class="done">${doneHTML(sc)}${next}${doneStreak()}${doneBackup()}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
   }
   const pv=g=>study.pv&&study.pv[g]!=null?fmtIvl(study.pv[g]):'…';
   const flip=study.flip?' flip-in':'';study.flip=false;
@@ -841,7 +877,7 @@ async function rate(g){
   try{
     const r=await api('POST','/api/cards/'+c.id+'/review',{rating:g});
     Object.assign(c,r.card);S.revlog.push(r.log);
-    study.cardId=null;study.showing=false;study.pv=null;study.done++;
+    study.cardId=null;study.showing=false;study.pv=null;study.done++;study.lastRateAt=Date.now();
     render();window.scrollTo(0,0);
   }finally{study.busy=false;}
 }
@@ -880,6 +916,10 @@ app.addEventListener('click',async e=>{
     switch(a.dataset.a){
       case 'settings':openSettings();break;
       case 'backup-now':await exportBackupFlow();render();break;
+      case 'done-backup':{if(a.disabled)break;a.disabled=true;const key=study.key;
+        const ok=await exportBackupFlow();
+        if(ok&&study.key===key)study.backedUp=true;
+        render();break;}
       case 'backup-later':await BK.snoozeBackupReminder(3);await refreshBackupInfo();render();break;
       case 'show':await showAnswer();break;
       case 'rate':rate(+a.dataset.g);break;
@@ -942,6 +982,7 @@ window.addEventListener('hashchange',()=>{window.scrollTo(0,0);if(curHash()[0]==
   try{await loadState();}
   catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
   try{BK=await backupP;await refreshBackupInfo();}catch(e){console.error(e);}
+  try{MSG=await msgP;}catch(e){console.error(e);}
   ready=true;render();
   // lixeira: apaga de vez o que passou de 30 dias (ao abrir e a cada hora); as URLs das imagens são revogadas pelo aviso
   const purge=()=>local.then(L=>L.purgeExpiredTrash()).then(r=>{if(r.removed){trash.data=null;if(curHash()[0]==='lixeira')render();}}).catch(e=>console.error(e));

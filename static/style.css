@@ -249,6 +249,15 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-off
 .done h2{display:block;font-size:1.55rem;font-weight:600;color:var(--ink);margin:0 0 8px}
 .done p{color:var(--mut);margin:6px 0}
 .done .btn{margin-top:16px}
+.done h2 span[aria-hidden],.done p span[aria-hidden]{font-family:var(--f-emoji);font-weight:400}
+.done .done-scope{color:var(--ink);font-weight:700}
+.done-streak{font-weight:700}
+.done .done-streak{color:var(--peach-ink)}
+.done-bk{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.done-bk p{margin:0}
+.done-bk .btn{width:100%;margin-top:10px}
+.done-bk .btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.done .done-bk.ok{color:var(--g3);font-weight:700}
 
 /* agenda de revisões */
 .fc{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:3px;align-items:end;margin-top:10px}

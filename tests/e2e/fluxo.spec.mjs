@@ -2,6 +2,7 @@
 // e recusa de um arquivo hostil.
 import { test, expect } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
+import { DONE_MESSAGES } from '../../static/mensagens.js';
 
 const COR = '#d6457a';
 
@@ -12,6 +13,34 @@ test.beforeEach(async ({ page }) => {
 });
 
 const modal = (page) => page.locator('.ovl .modal').last();
+
+/** Tela concluída com uma mensagem do banco (título sem os emojis no nome acessível) e a linha do escopo. */
+async function conferirParabens(page, linhaEscopo) {
+  const titulo = page.locator('.done h2');
+  await expect(titulo).toBeVisible();
+  const t = await titulo.textContent();
+  expect(DONE_MESSAGES.map((m) => m.t)).toContain(t);
+  const m = DONE_MESSAGES.find((x) => x.t === t);
+  await expect(page.locator('.done-s')).toHaveText(m.s);
+  await expect(page.locator('.done-scope')).toHaveText(linhaEscopo);
+  // emojis são decorativos: ficam em spans aria-hidden e o título é lido só com as palavras
+  expect(await titulo.locator('span[aria-hidden=true]').count()).toBeGreaterThan(0);
+  await expect(page.getByRole('heading', { name: t.replace(/\s*\p{Extended_Pictographic}️?/gu, '').trim(), exact: true })).toBeVisible();
+  return m;
+}
+
+async function estudarUm(page, nota = 3) {
+  await page.getByRole('button', { name: 'Mostrar resposta' }).click();
+  await page.locator(`[data-a=rate][data-g="${nota}"]`).click();
+}
+
+async function novoCard(page, frente, verso) {
+  await page.getByRole('button', { name: 'Novo card' }).click();
+  await modal(page).locator('#ta-front').fill(frente);
+  await modal(page).locator('#ta-back').fill(verso);
+  await modal(page).getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.locator('.crow', { hasText: frente })).toBeVisible();
+}
 
 async function abrirConfiguracoes(page) {
   await page.goto('#/');
@@ -57,7 +86,9 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   await page.getByRole('button', { name: 'Mostrar resposta' }).click();
   await expect(page.getByText('Nervo axilar (C5–C6)')).toBeVisible();
   await page.locator('[data-a=rate][data-g="3"]').click();
-  await expect(page.getByRole('heading', { name: 'Sessão concluída' })).toBeVisible();
+  await conferirParabens(page, 'Você finalizou os cards de hoje deste baralho.');
+  await expect(page.locator('.done')).toContainText('Você revisou 1 card agora.');
+  await expect(page.locator('.done-streak')).toHaveCount(0); // 1 dia não é sequência
 
   // estatísticas depois de estudar um card
   await page.goto('#/');
@@ -319,4 +350,91 @@ test('"Substituir tudo" põe os dados de agora na lixeira e avisa', async ({ pag
   await expect(page.locator('.tr-item')).toHaveCount(1);
   await page.locator('.tr-item', { hasText: 'Anatomia' }).getByRole('button', { name: 'Restaurar' }).click();
   await expect(modal(page)).toContainText('Este item já existe (voltou por um backup). Pode apagar da lixeira.');
+});
+
+test('sessão concluída: parabéns do banco, escopo certo, backup pela tela e "Tudo em dia!"', async ({ page }) => {
+  await montarDados(page);
+
+  // baralho: estudar o único card -> parabéns + botão de backup secundário
+  await page.getByRole('link', { name: 'Estudar', exact: true }).click();
+  await estudarUm(page);
+  const m1 = await conferirParabens(page, 'Você finalizou os cards de hoje deste baralho.');
+  await expect(page.locator('.done-bk')).toContainText('Quer guardar um backup dos seus cards?');
+  const bk = page.getByRole('button', { name: 'Fazer backup agora' });
+  await expect(bk).toHaveClass(/\bbtn\b/);
+  await expect(bk).not.toHaveClass(/\bprimary\b/);
+  await expect(page.getByRole('link', { name: 'Voltar' })).toHaveClass(/\bprimary\b/);
+  const box = await bk.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  // a mensagem é sorteada uma vez por sessão: redesenhar a tela não troca
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  await expect(page.locator('.done h2')).toHaveText(m1.t);
+
+  // tocar no botão: download (sem folha de compartilhar nos testes) -> "Backup feito ✓"
+  const [download] = await Promise.all([page.waitForEvent('download'), bk.click()]);
+  expect(download.suggestedFilename()).toMatch(/\.lembra$/);
+  await expect(page.locator('.done-bk.ok')).toHaveText('Backup feito ✓');
+  await expect(bk).toHaveCount(0);
+  await expect(page.locator('.done h2')).toHaveText(m1.t);
+  const ultima = await page.evaluate(() => localStorage.getItem('lembra-ultima-frase'));
+  expect(ultima).toBe(String(DONE_MESSAGES.findIndex((x) => x.t === m1.t)));
+
+  // nada mais para estudar: "Tudo em dia!" como antes, sem parabéns nem backup
+  await page.goto('#/study/all');
+  await expect(page.getByRole('heading', { name: 'Tudo em dia!' })).toBeVisible();
+  await expect(page.locator('.done')).toContainText('Não há nada para estudar neste momento.');
+  await expect(page.locator('.done-scope, .done-bk')).toHaveCount(0);
+
+  await abrirConfiguracoes(page);
+  await expect(modal(page).locator('#bk-status')).toContainText('Último backup: hoje');
+  await modal(page).getByRole('button', { name: 'Fechar' }).click();
+
+  // matéria: card novo, estudar pela matéria; mensagem diferente da anterior; backup já feito antes não vale
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('.item.deck', { hasText: 'Nervos' }).click();
+  await novoCard(page, 'Pergunta 2', 'Resposta 2');
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.getByRole('link', { name: 'Estudar matéria' }).click();
+  await estudarUm(page);
+  const m2 = await conferirParabens(page, 'Você finalizou os cards de hoje desta matéria.');
+  expect(m2.t).not.toBe(m1.t);
+  await expect(page.getByRole('button', { name: 'Fazer backup agora' })).toBeVisible();
+
+  // geral: "Estudar tudo"
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('.item.deck', { hasText: 'Nervos' }).click();
+  await novoCard(page, 'Pergunta 3', 'Resposta 3');
+  await page.goto('#/');
+  await page.getByRole('link', { name: /Estudar tudo/ }).click();
+  await estudarUm(page);
+  const m3 = await conferirParabens(page, 'Você finalizou os cards de hoje!');
+  expect(m3.t).not.toBe(m2.t);
+});
+
+test('sessão concluída: sequência de dias aparece a partir de 2 dias', async ({ page }) => {
+  const ontem = new Date(); ontem.setDate(ontem.getDate() - 1); ontem.setHours(12, 0, 0, 0);
+  await page.clock.setFixedTime(ontem);
+  await montarDados(page);
+  await page.getByRole('link', { name: 'Estudar', exact: true }).click();
+  await estudarUm(page);
+  await expect(page.locator('.done h2')).toBeVisible();
+  await expect(page.locator('.done-streak')).toHaveCount(0);
+
+  // hoje: um card novo no mesmo baralho e estudar de novo
+  const hoje = new Date(); hoje.setHours(12, 0, 0, 0);
+  await page.clock.setFixedTime(hoje);
+  await page.reload();
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('.item.deck', { hasText: 'Nervos' }).click();
+  await novoCard(page, 'Pergunta de hoje', 'Resposta de hoje');
+  await page.goto('#/');
+  await page.getByRole('link', { name: /Estudar tudo/ }).click();
+  await expect(page.getByText('Pergunta de hoje')).toBeVisible();
+  await estudarUm(page);
+  await conferirParabens(page, 'Você finalizou os cards de hoje!');
+  await expect(page.locator('.done-streak')).toHaveText('🔥 2 dias seguidos');
+  await expect(page.locator('.done-streak span[aria-hidden=true]')).toHaveText('🔥');
 });

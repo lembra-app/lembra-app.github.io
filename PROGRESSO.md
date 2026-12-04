@@ -1,7 +1,7 @@
 # Lembra — onde paramos
 
-Última sessão: quarta, 02/12/2026 (passos 1 a 8 concluídos; o último foi a lixeira). Conferido em 04/12/2026:
-`main` = `origin/main` (`4b1db98`), nada pendente.
+Última sessão: sexta, 04/12/2026 (passos 1 a 9 concluídos; o último foi a tela "Sessão concluída" com parabéns,
+sequência de dias e backup). Tudo publicado na `main`.
 
 **App publicado em https://lembra-app.github.io/** (repositório público `lembra-app/lembra-app.github.io`, GitHub Pages). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
@@ -84,7 +84,7 @@ no GitHub Pages) estão mais abaixo.
   - Ao desligar nada é recalculado: o que estava para amanhã volta amanhã e, a partir da próxima
     resposta, segue os intervalos normais.
   - Na tela, a curva do esquecimento do card mostra "Modo prova: volta amanhã" no lugar da linha de retenção.
-- Testes (contagem do passo 8): JS 74/74 (`bash test-js.sh`), pytest 44/44 (`bash test-py.sh`) e e2e 14/14 (`bash test-e2e.sh`).
+- Testes (contagem do passo 9): JS 82/82 (`bash test-js.sh`), pytest 44/44 (`bash test-py.sh`) e e2e 18/18 (`bash test-e2e.sh`).
 
 ## Identidade visual
 
@@ -138,15 +138,16 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Conferir na aba Actions se a publicação do último push (lixeira, `4b1db98`) terminou e abrir
-   https://lembra-app.github.io/ no iPad (instalar, offline, backup, lixeira). Não há `gh` neste Mac.
+1. Conferir na aba Actions se a publicação do passo 9 terminou e abrir https://lembra-app.github.io/ no iPad
+   (tocar em "Atualizar", estudar até o fim, conferir a mensagem e o "Fazer backup agora" com a folha de compartilhar
+   de verdade). Não há `gh` neste Mac.
 2. Testar com a usuária no iPad e no iPhone (pelo endereço publicado, ou `bash dev.sh --lan` e `http://<IP-do-Mac>:8000`).
 3. Conferir a branch `claude/project-review-ac9127` (12 commits fora da `main`, ver passo 5) e decidir se apaga.
-   As branches `claude/emoji-materia`, `claude/estatisticas` e `claude/lixeira` já estão na `main`.
+   As branches `claude/emoji-materia`, `claude/estatisticas`, `claude/lixeira` e `claude/sessao-concluida` já estão na `main`.
 4. Mais tarde: sincronização entre aparelhos usando o backend Python guardado. Ele ainda não tem ícone da matéria,
    estatísticas nem lixeira.
 5. Ideias em aberto: cards de lacuna (cloze), importar CSV/Anki, IA para gerar cards, fuzz nos intervalos.
-   (Já feitos: testes de tela com Playwright no passo 5, modo offline no passo 2, estatísticas no passo 7.)
+   (Já feitos: modo offline no passo 2, testes de tela com Playwright no passo 5, estatísticas no passo 7.)
 
 ## Mapa do código
 
@@ -161,6 +162,7 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `static/index.html` — estrutura da página (head, CSP, manifest, ícone); caminhos relativos, sem `?v=` (o cache é do service worker)
 - `static/backup.js` — exportar/validar/importar o backup `.lembra` · `static/pwa.js` + `static/sw.js` — instalação, offline e "Nova versão"
 - `static/theme.js` — tema sem piscar e anti-iframe · `tests/e2e/` — testes de tela (Playwright)
+- `static/mensagens.js` — mensagens de parabéns da tela "Sessão concluída" (passo 9)
 - `static/style.css` — todo o visual (paleta, fontes, tema claro/escuro, layout, animações)
 - `static/fonts/` — Fredoka e Nunito (woff2) + licenças OFL
 - `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, imagens locais)
@@ -203,8 +205,8 @@ guardar os arquivos). Ícones PNG (192, 512, maskable e o de 180 do iOS) ficam e
 - **Levar dados do iPad para o iPhone:** no iPad, Exportar → salvar em Arquivos (iCloud); no iPhone, Importar → escolher o arquivo
   → "Juntar com o que já tenho". Cada aparelho continua com a sua cópia: não há sincronização automática.
 - A tela mostra "Último backup: há N dias", o espaço usado (`navigator.storage.estimate()`) e se o armazenamento é persistente
-  (com botão "Proteger" se não for). Na tela inicial, com cards e backup há mais de 7 dias (ou nunca), aparece uma faixa
-  "Fazer backup / Depois" ("Depois" esconde por 3 dias).
+  (com botão "Proteger" se não for). Na tela inicial, com cards e backup há mais de 3 dias (ou nunca; eram 7 até o
+  passo 9, `REMINDER_DAYS` em `static/backup.js`), aparece uma faixa "Fazer backup / Depois" ("Depois" esconde por 3 dias).
 - Banco agora na **versão 2**: toda matéria, baralho, card e configuração tem `updated` (ms), preenchido automaticamente em toda
   gravação (`store.js`, `tx().put`); o upgrade preenche os dados antigos com a data de criação/último estudo.
 - O formato do arquivo (`static/backup.js`) é o mesmo que a sync futura poderá usar.
@@ -466,6 +468,57 @@ Excluir matéria, baralho ou card não apaga mais na hora: vai para a **lixeira*
 - **Totais:** JS 74/74, pytest 44/44, e2e 14/14 (56/56 repetindo 4× com 8 processos em paralelo).
 - **Capturas:** `design/capturas/lixeira-*.png` (390 px e iPad, claro e escuro): aviso com Desfazer, lista,
   vazia e o botão nas Configurações.
+
+## Passo 9 (04/12/2026): tela "Sessão concluída" com parabéns, sequência de dias e backup
+
+Vale quando a sessão termina com pelo menos um card revisado (`study.done > 0` e fila vazia, em `viewStudy` no
+`static/app.js`). Sem nada para estudar, o "Tudo em dia!" continua igual.
+
+- **Mensagem de parabéns** (`static/mensagens.js`, módulo sem dependências, testado no Node):
+  - `DONE_MESSAGES`: 10 mensagens `{ t, s }` (título com 1 ou 2 emojis + frase de incentivo), sem nome de pessoa.
+  - **Regra dos títulos:** não dizem nada sobre o escopo, porque a mesma mensagem aparece no estudo geral, numa
+    matéria ou num baralho. Por isso duas do banco proposto mudaram: "Terminou tudo! 🥳" virou "Mandou bem! 🥳" e
+    "Mais um dia vencido! ✨" virou "Que capricho! ✨" (as frases continuam as mesmas). Um teste recusa
+    "tudo/todos/de hoje/do dia" nos títulos.
+  - `pickDoneMessage(lastIndex, rng = Math.random)` sorteia entre as **outras** mensagens (nunca a de `lastIndex`),
+    sem viés: sorteia entre n−1 e pula o índice anterior.
+  - Sorteio **uma vez por sessão** (`study.msg`); o índice fica no `localStorage` (`lembra-ultima-frase`, com
+    try/catch), para a próxima sessão não repetir.
+  - Na tela: título → linha fixa do escopo ("Você finalizou os cards de hoje!" / "...de hoje desta matéria." /
+    "...de hoje deste baralho.", `scopeLine`) → frase → "Você revisou N card(s) agora." → "Próxima revisão: ...".
+  - Emojis decorativos: `splitEmoji` separa texto e emojis (inclusive ZWJ, tom de pele e bandeira) e cada emoji vai
+    num `<span aria-hidden="true">`. Tudo passa por `esc()`. O leitor de tela lê o título só com as palavras.
+  - Se o módulo não carregar, a tela volta ao "Sessão concluída" antigo.
+- **Sequência de dias:** ao abrir a tela, uma busca a `GET /api/stats` (sem filtro) e guarda `streak.current` em
+  `study.streak`. Com 2 dias ou mais aparece "🔥 N dias seguidos" (`streakText`) e a tela é redesenhada quando o
+  número chega. Com 1 dia ou erro, nada aparece.
+- **Backup na tela:** "Quer guardar um backup dos seus cards?" e o botão secundário **"Fazer backup agora"**
+  (`btn soft`, 44/48 px, foco visível; o "Voltar" continua o rosa principal). Ele chama o mesmo
+  `exportBackupFlow()` das Configurações. Deu certo → "Backup feito ✓" (`study.backedUp`). Cancelou → o botão fica.
+  Se já existe um backup feito **depois da última nota desta sessão** (`study.lastRateAt`, anotado em `rate()`),
+  aparece direto "Backup em dia ✓". O bloco só aparece com cards e com o `backup.js` carregado.
+- **Lembrete na tela inicial:** agora aparece com mais de **3 dias** sem backup (antes 7): `REMINDER_DAYS` em
+  `static/backup.js`. O "Depois" continua escondendo por 3 dias.
+- **Layout (conferido):** a suspeita de que cartão e barra estavam deslocados para a esquerda em telas largas **não se
+  confirmou**. Medido em 390, 820 (iPad, WebKit) e 1280 px, claro e escuro: o centro do cartão e da barra de progresso
+  coincide com o centro da tela. A captura antiga era da janela, não do app. Nenhum CSS mudou por isso. Única
+  diferença achada: a partir de 768 px os contadores ficam 2 px à direita (o botão de fechar tem 48 px e o espaço do
+  outro lado, 44 px); imperceptível, ficou como está.
+- **Contraste** (WCAG AA): linha do escopo 12,89 / 13,94; "🔥 N dias" `--peach-ink` 6,78 / 11,22; "Backup feito ✓"
+  `--g3` 5,97 / 11,99; botão secundário 5,53 / 6,70 (claro / escuro).
+- **Sem mudanças** no formato do backup (versão 2), no banco (versão 3) e no backend Python.
+- **Testes:**
+  - `tests/js/mensagens.test.mjs`: banco sem repetição e completo, títulos sem escopo, sem nomes, nunca repete o
+    anterior (todas as combinações e 2.000 sorteios encadeados), `rng` injetado, `splitEmoji`, `streakText`, `scopeLine`;
+  - `tests/js/backup.test.mjs`: `reminderDue` com 3 dias (2 não, 3 exatos não, 4 sim, nunca, "Depois" ativo e vencido).
+  - E2E: parabéns do banco nos três escopos, sem repetir a anterior; título acessível sem os emojis; botão secundário
+    com ≥ 44 px; "Fazer backup agora" → download → "Backup feito ✓" e "Último backup: hoje" nas Configurações; a
+    mensagem não muda ao redesenhar; "Tudo em dia!" igual; sequência de 2 dias com o relógio do navegador fixado
+    ontem e hoje.
+  - **Totais:** JS 82/82, pytest 44/44, e2e 18/18.
+- **Capturas:** `design/capturas/sessao-concluida-*.png` (390 px, iPad e 1280 px, claro e escuro): três mensagens
+  diferentes, com sequência, com o botão e com "Backup feito ✓". O script que gera e mede fica em
+  `design/capturas-sessao.mjs` (fora do git).
 
 ## Backend Python e detalhes locais (movido do README)
 
