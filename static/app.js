@@ -145,7 +145,8 @@ function askConfirm(msg,ok='Excluir'){return new Promise(res=>{
   o.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b)return;if(b.dataset.x==='yes'){o.onClose=null;res(true);o.close();}else o.close();});
 })}
 // aviso curto; com {action,onAction} ganha um botão (ex.: "Desfazer") e fica 8 s (pausa com o foco ou o dedo em cima)
-function toast(msg,{action,onAction,ms}={}){
+// avisos: simples 1,8 s, com botão (ex.: "Desfazer") 8 s; `ms` muda o tempo e `closable` põe um ✕ que fecha na hora
+function toast(msg,{action,onAction,ms,closable}={}){
   document.querySelectorAll('.toast.has-act').forEach(x=>x.remove()); // um aviso com ação por vez
   const t=document.createElement('div');t.className='toast'+(action?' has-act':'');
   t.setAttribute('role','status');t.setAttribute('aria-live','polite');
@@ -156,6 +157,12 @@ function toast(msg,{action,onAction,ms}={}){
     const b=document.createElement('button');b.type='button';b.className='toast-act';b.textContent=action;
     b.addEventListener('click',async()=>{b.disabled=true;close();await onAction();});
     t.appendChild(b);
+  }
+  if(closable){
+    const x=document.createElement('button');x.type='button';x.className='toast-x';x.setAttribute('aria-label','Fechar aviso');
+    x.innerHTML='<span aria-hidden="true">✕</span>';x.addEventListener('click',close);t.appendChild(x);
+  }
+  if(action||closable){ // o tempo pausa com o ponteiro ou o foco em cima
     t.addEventListener('pointerenter',()=>clearTimeout(timer));t.addEventListener('pointerleave',arm);
     t.addEventListener('focusin',()=>clearTimeout(timer));t.addEventListener('focusout',arm);
   }
@@ -407,10 +414,12 @@ async function removeCard(card){
 }
 
 // ---------- pastas: menu, pausar/reativar, excluir ----------
-/** Aviso de reativação, com "Revisar a matéria (ou pasta) toda hoje" (antecipa os cards em revisão). */
+/** Quanto tempo o aviso de reativação fica na tela (mais que os 8 s dos outros: tem frase e botão para ler). */
+const REACTIVATE_TOAST_MS=20000;
+/** Aviso de reativação, com "Revisar a matéria (ou pasta) toda hoje" (antecipa os cards em revisão) e ✕. */
 function reactivatedToast(kind,id,name,n){
   const msg=`${short(name)} voltou!${n?` ${n} ${n===1?'card atrasado já está':'cards atrasados já estão'} na revisão de hoje.`:''}`;
-  toast(msg,{action:kind==='folder'?'Revisar a pasta toda hoje':'Revisar a matéria toda hoje',onAction:async()=>{
+  toast(msg,{ms:REACTIVATE_TOAST_MS,closable:true,action:kind==='folder'?'Revisar a pasta toda hoje':'Revisar a matéria toda hoje',onAction:async()=>{
     let r;try{r=await api('POST',`/api/${kind==='folder'?'folders':'subjects'}/${encodeURIComponent(id)}/pull-forward`);}
     catch(e){toast(e.message);return;}
     await loadState();render();

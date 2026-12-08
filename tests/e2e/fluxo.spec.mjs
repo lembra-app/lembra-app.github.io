@@ -600,3 +600,53 @@ test('matéria pausada: fora do "Estudar tudo", estudo desativado e "Reativar" a
   await page.goto('#/');
   await expect(page.getByRole('link', { name: 'Estudar tudo · 1' })).toBeVisible();
 });
+
+/** Pausa a Anatomia pelo editor e volta para a tela dela (com a faixa "Matéria pausada"). */
+async function pausarMateria(page) {
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('[data-a=edit-subject]').click();
+  await modal(page).getByRole('switch', { name: 'Pausar matéria' }).click();
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.locator('.paused-bar')).toBeVisible();
+}
+
+test('aviso de reativação: fica 20 s (mais que os outros), o ✕ fecha na hora; o "Desfazer" continua com 8 s', async ({ page }) => {
+  await page.clock.install(); // o tempo corre normal; runFor adianta os timers sem esperar de verdade
+  await montarDados(page);
+  await pausarMateria(page);
+  await page.locator('.paused-bar').getByRole('button', { name: 'Reativar' }).click();
+  const aviso = page.locator('.toast.has-act', { hasText: 'Anatomia voltou!' });
+  await expect(aviso).toBeVisible();
+  await page.mouse.move(1, 1); // o ponteiro em cima pausaria o tempo
+  await page.clock.runFor(10_000);
+  await expect(aviso).toBeVisible();
+  await page.clock.runFor(9_000);
+  await expect(aviso).toBeVisible();
+  await page.clock.runFor(2_500);
+  await expect(aviso).toHaveCount(0);
+
+  // ✕: botão de verdade, com nome, 44×44 e fecha na hora
+  await pausarMateria(page);
+  await page.locator('.paused-bar').getByRole('button', { name: 'Reativar' }).click();
+  const fechar = aviso.getByRole('button', { name: 'Fechar aviso' });
+  await expect(fechar).toHaveAttribute('type', 'button');
+  const box = await fechar.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await fechar.click();
+  await expect(aviso).toHaveCount(0);
+
+  // os outros avisos não mudam: "Desfazer" some em ~8 s e não tem ✕
+  await page.locator('.item.deck', { hasText: 'Nervos' }).click();
+  await page.locator('.crow[data-id] [data-a=del-card]').first().click();
+  await modal(page).locator('[data-x=yes]').click();
+  const desfazer = page.locator('.toast.has-act', { hasText: 'Desfazer' });
+  await expect(desfazer).toBeVisible();
+  await expect(desfazer.getByRole('button', { name: 'Fechar aviso' })).toHaveCount(0);
+  await page.mouse.move(1, 1);
+  await page.clock.runFor(7_000);
+  await expect(desfazer).toBeVisible();
+  await page.clock.runFor(1_500);
+  await expect(desfazer).toHaveCount(0);
+});

@@ -1,7 +1,8 @@
 # Lembra — onde paramos
 
-Última sessão: terça, 08/12/2026 (passos 1 a 11 concluídos; o último foi pastas para agrupar matérias e pausar/reativar
-pasta ou matéria, com banco na versão 4 e backup na versão 3). Tudo publicado na `main`.
+Última sessão: terça, 08/12/2026 (passos 1 a 12 concluídos; os últimos foram pastas para agrupar matérias e
+pausar/reativar pasta ou matéria, com banco na versão 4 e backup na versão 3, e o aviso de reativação ficando 20 s com
+um ✕ para fechar). Tudo publicado na `main`.
 
 **App publicado em https://lembra-app.github.io/** (repositório público `lembra-app/lembra-app.github.io`, GitHub Pages). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
@@ -138,7 +139,7 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Conferir na aba Actions se a publicação do passo 11 terminou e abrir https://lembra-app.github.io/ no iPad
+1. Conferir na aba Actions se a publicação do passo 12 terminou e abrir https://lembra-app.github.io/ no iPad
    (tocar em "Atualizar"; criar uma pasta, mover uma matéria, recolher, pausar e reativar; ver o aviso de reativação).
    Fazer um backup antes de testar: o banco sobe para a versão 4 ao abrir. Não há `gh` neste Mac.
 2. Testar com a usuária no iPad e no iPhone (pelo endereço publicado, ou `bash dev.sh --lan` e `http://<IP-do-Mac>:8000`).
@@ -679,6 +680,26 @@ tirar do estudo o que não está em uso sem perder nada.
 - **Capturas:** `design/capturas/pastas-inicial-{390,820,1280}-{claro,escuro}.png` (uma pasta aberta, uma
   recolhida, uma pausada e uma matéria pausada em "Sem pasta") e `pastas-reativar-aviso-{390,1280}-{claro,escuro}.png`.
   Script: `design/capturas-pastas.mjs` (fora do git; também mede o contraste).
+
+## Passo 12 (08/12/2026): aviso de reativação fica mais tempo na tela
+
+- O aviso "<nome> voltou! ..." (com "Revisar a matéria/pasta toda hoje") agora fica **20 s** na tela
+  (`REACTIVATE_TOAST_MS = 20000` em `static/app.js`, junto do `reactivatedToast`), pela opção `ms` da `toast()`.
+- **Os outros avisos não mudam:** com botão (ex.: "Desfazer") 8 s, simples 1,8 s. Continua valendo: o tempo pausa
+  com o ponteiro ou o foco em cima, e só um aviso com ação aparece por vez.
+- Opção nova `closable` na `toast()`: põe um botão ✕ (`type="button"`, `aria-label="Fechar aviso"`, 44×44 px) que
+  fecha na hora. Usada só no aviso de reativação.
+  - O ✕ usa a mesma cor do texto do aviso: contraste de 12,9:1 no claro e 15,7:1 no escuro.
+  - O texto continua quebrando linha. No iPhone (390 px), "Revisar a pasta toda hoje" e o ✕ descem juntos para a
+    linha de baixo.
+- **Testes E2E** (WebKit e Chromium), com o relógio do Playwright (`page.clock.install` + `runFor`, sem esperar de
+  verdade):
+  - o aviso de reativação continua visível aos 10 s e aos 19 s e some até os 21,5 s;
+  - o ✕ tem nome, 44×44 e fecha na hora;
+  - o "Desfazer" de excluir card continua visível aos 7 s e some até os 8,5 s, sem ✕.
+  - Conferido que o teste falha com o tempo antigo (8 s).
+  - **Totais:** JS 103/103, pytest 44/44, e2e 30/30.
+- **Capturas:** `design/capturas/pastas-reativar-aviso-{390,1280}-{claro,escuro}.png` refeitas com o ✕.
 
 ## Backend Python e detalhes locais (movido do README)
 
