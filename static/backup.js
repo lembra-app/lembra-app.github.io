@@ -1,18 +1,20 @@
 // Backup e restauração dos dados do aparelho (arquivo .lembra = JSON).
 //
-// Formato: { format:"lembra-backup", version:2, exportedAt, appVersion, settings, subjects, decks,
+// Formato: { format:"lembra-backup", version:3, exportedAt, appVersion, settings, folders, subjects, decks,
 //            cards, revlog, images:[{ id, type, base64, created }] }
-// Versões: 1 = original; 2 = matérias podem ter `icon` (um emoji ou null). Lê 1 e 2; exporta sempre 2.
-// Um app antigo (que só conhece a 1) recusa o arquivo 2 com "atualize o app".
+// Versões: 1 = original; 2 = matérias podem ter `icon` (um emoji ou null); 3 = `folders` ({ id, name, paused,
+// created, updated }) e, na matéria, `folderId` (pasta ou null) e `paused`. Lê 1, 2 e 3; exporta sempre 3.
+// Um app antigo recusa um arquivo mais novo com "atualize o app".
 // Importar nunca deixa o banco pela metade: a validação roda antes e a gravação é uma transação só.
 
 import { tx } from './store.js';
-import { isoDay, validDate, validIcon, moveToTrash, TRASH_DAYS } from './local-api.js';
+import { isoDay, validDate, validIcon, moveToTrash, moveFolderToTrash, TRASH_DAYS } from './local-api.js';
+import { FOLDER_NAME_MAX, MAX_FOLDERS } from './filas.js';
 import { APP_VERSION } from './version.js';
 
 export const FORMAT = 'lembra-backup';
-export const VERSION = 2;
-const DATA_STORES = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings'];
+export const VERSION = 3;
+const DATA_STORES = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings', 'folders'];
 const STATES = new Set(['new', 'learning', 'relearning', 'review']);
 
 export class BackupError extends Error {}
@@ -49,6 +51,7 @@ export async function buildBackup() {
   return {
     format: FORMAT, version: VERSION, exportedAt: new Date().toISOString(), appVersion: APP_VERSION,
     settings: st ? { newPerDay: st.newPerDay, retention: st.retention, updated: st.updated ?? 0 } : null,
+    folders: snap.folders.map((f) => ({ id: f.id, name: f.name, paused: f.paused === true, created: f.created, updated: f.updated ?? f.created })),
     subjects: snap.subjects, decks: snap.decks, cards: snap.cards, revlog: snap.revlog, images,
   };
 }
@@ -93,7 +96,7 @@ export async function deliverBackup(file) {
 // O arquivo vem de fora (pode ter sido editado à mão ou forjado): tudo é conferido campo a campo antes de
 // gravar, com as mesmas regras da tela e do local-api.js, e só os campos conhecidos são gravados.
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
-export const LIMITS = { subjects: 10_000, decks: 50_000, cards: 100_000, revlog: 3_000_000, images: 50_000 };
+export const LIMITS = { subjects: 10_000, decks: 50_000, cards: 100_000, revlog: 3_000_000, images: 50_000, folders: MAX_FOLDERS };
 const MAX_NAME = 60, MAX_TEXT = 10_000, MAX_IMGS = 6;
 const MAX_STABILITY = 1e6, MAX_COUNT = 1e6, MAX_ELAPSED = 1e6;
 const SPAN = 100 * 365.25 * 86_400_000; // datas aceitas: até 100 anos antes ou depois de agora
@@ -112,6 +115,7 @@ const inRange = (v, a, b) => num(v) && v >= a && v <= b;
 
 export function summarize(d) {
   return {
+    folders: (d.folders || []).length,
     subjects: d.subjects.length, decks: d.decks.length, cards: d.cards.length,
     images: d.images.length, revlog: d.revlog.length, exportedAt: d.exportedAt,
   };
@@ -136,6 +140,14 @@ export function parseBackup(text, now = Date.now()) {
     if (!Array.isArray(d[k])) throw bad(`Backup danificado: falta a lista "${k}".`);
     if (d[k].length > LIMITS[k]) throw bad(`Este backup tem itens demais (${k}: mais de ${LIMITS[k].toLocaleString('pt-BR')}).`);
   }
+  // pastas só a partir da versão 3 (num arquivo 1 ou 2 é sinal de arquivo forjado ou corrompido)
+  // (uma lista vazia é aceita: não muda nada)
+  if (d.version < 3) {
+    if (d.folders !== undefined && !(Array.isArray(d.folders) && !d.folders.length)) throw bad('Backup danificado: pastas num backup antigo.');
+    d.folders = [];
+  }
+  if (!Array.isArray(d.folders)) throw bad('Backup danificado: falta a lista "folders".');
+  if (d.folders.length > LIMITS.folders) throw bad(`Este backup tem pastas demais (mais de ${LIMITS.folders}).`);
   if (d.settings !== null && d.settings !== undefined && !isObj(d.settings)) throw bad('Backup danificado: configurações inválidas.');
   d.settings = d.settings ?? null;
   if (d.exportedAt !== undefined && (typeof d.exportedAt !== 'string' || d.exportedAt.length > 64)) throw bad('Backup danificado: data inválida.');
@@ -149,6 +161,13 @@ export function parseBackup(text, now = Date.now()) {
     }
     return seen;
   };
+  ids(d.folders, 'pastas');
+  for (const f of d.folders) {
+    if (typeof f.name !== 'string' || !f.name.trim() || f.name.length > FOLDER_NAME_MAX || typeof f.paused !== 'boolean'
+      || !date(f.created) || !optDate(f.updated)) {
+      throw bad('Backup danificado: pasta inválida.');
+    }
+  }
   const subjectIds = ids(d.subjects, 'matérias'), deckIds = ids(d.decks, 'baralhos');
   const cardIds = ids(d.cards, 'cards'); ids(d.revlog, 'histórico');
   const imageIds = ids(d.images, 'imagens');
@@ -162,6 +181,12 @@ export function parseBackup(text, now = Date.now()) {
     // `icon` só existe a partir da versão 2 (num arquivo 1 é sinal de arquivo forjado ou corrompido)
     if (d.version === 1 ? Object.prototype.hasOwnProperty.call(s, 'icon') : (s.icon !== undefined && s.icon !== null && !validIcon(s.icon))) {
       throw bad('Backup danificado: ícone de matéria inválido.');
+    }
+    // pasta e pausa só a partir da versão 3; folderId que não é UUID recusa o arquivo (UUID sem pasta vira null ao gravar)
+    const own = (k) => Object.prototype.hasOwnProperty.call(s, k);
+    if (d.version < 3 ? (own('folderId') && s.folderId !== null) || (own('paused') && s.paused !== false) // só os valores neutros
+      : (s.folderId !== undefined && s.folderId !== null && !isId(s.folderId)) || (s.paused !== undefined && typeof s.paused !== 'boolean')) {
+      throw bad('Backup danificado: pasta ou pausa de matéria inválida.');
     }
   }
   for (const k of d.decks) {
@@ -216,8 +241,11 @@ const ts = (r) => (typeof r.updated === 'number' ? r.updated : Math.max(r.create
 // Lista branca: só estes campos de cada registro vão para o banco (campos extras do arquivo são ignorados).
 const side = (x) => ({ t: x.t, imgs: [...x.imgs] });
 const PICK = {
-  subjects: (s) => ({ id: s.id, name: s.name, color: s.color, icon: s.icon ?? null, created: s.created,
-    examMode: s.examMode === true, examUntil: s.examUntil ?? null, updated: ts(s) }),
+  // folderId é conferido em applyBackup (pasta que não existe vira null)
+  subjects: (s, folderOk = () => false) => ({ id: s.id, name: s.name, color: s.color, icon: s.icon ?? null, created: s.created,
+    examMode: s.examMode === true, examUntil: s.examUntil ?? null, updated: ts(s),
+    folderId: s.folderId && folderOk(s.folderId) ? s.folderId : null, paused: s.paused === true }),
+  folders: (f) => ({ id: f.id, name: f.name.trim(), paused: f.paused === true, created: f.created, updated: ts(f) }),
   decks: (k) => ({ id: k.id, subjectId: k.subjectId, name: k.name, created: k.created, updated: ts(k) }),
   cards: (c) => ({ id: c.id, deckId: c.deckId, front: side(c.front), back: side(c.back), state: c.state,
     due: c.due, last: c.last, s: c.s, d: c.d, reps: c.reps, lapses: c.lapses, created: c.created, updated: ts(c) }),
@@ -234,7 +262,10 @@ const PICK = {
  *    (empate: o que já está neste aparelho). Histórico e imagens: só entra o que falta.
  *    Excluir algo num aparelho NÃO exclui no outro.
  *  - mode 'replace': cada matéria daqui vai para a LIXEIRA (uma entrada por matéria, por 30 dias, com
- *    baralhos, cards e histórico) e o arquivo entra no lugar. As imagens citadas pela lixeira ficam.
+ *    baralhos, cards e histórico), cada pasta também (com a lista das matérias que tinha) e o arquivo entra no
+ *    lugar. As imagens citadas pela lixeira ficam.
+ *  - pastas: unidas por id como o resto; o `folderId` de uma matéria que não aponta para nenhuma pasta (do
+ *    arquivo ou já existente aqui, no "Juntar") é gravado como null.
  * Tudo numa transação: se algo falhar, nada muda (nem a lixeira). Devolve um resumo do que aconteceu.
  * A lixeira nunca entra no arquivo de backup.
  */
@@ -246,17 +277,29 @@ export async function applyBackup(data, mode) {
 
   await tx([...DATA_STORES, 'trash', 'trash_data'], 'readwrite', async (t) => {
     if (mode === 'replace') {
+      const inFolder = new Map();
+      for (const s of await t.all('subjects')) if (s.folderId) (inFolder.get(s.folderId) || inFolder.set(s.folderId, []).get(s.folderId)).push(s.id);
       // uma matéria de cada vez: só os baralhos/cards/histórico dela ficam na memória a cada passo
       for (const s of await t.all('subjects')) { await moveToTrash(t, 'subject', s, now); stats.trashed++; }
+      // as pastas vão para a lixeira com a lista das matérias que tinham (restaurando as duas, voltam juntas)
+      for (const f of await t.all('folders')) { await moveFolderToTrash(t, f, now, inFolder.get(f.id) || []); stats.trashed++; }
       // sobras sem matéria (não deveriam existir) e configurações: limpas como antes
       for (const s of ['decks', 'cards', 'revlog', 'settings']) await t.clear(s);
     }
 
+    for (const rec of data.folders) {
+      const cur = mode === 'merge' ? await t.get('folders', rec.id) : undefined;
+      if (!cur) { await t.put('folders', PICK.folders(rec), { raw: true }); stats.added++; }
+      else if (ts(rec) > ts(cur)) { await t.put('folders', PICK.folders(rec), { raw: true }); stats.updated++; }
+      else stats.kept++;
+    }
+    const folderIds = new Set((await t.all('folders')).map((f) => f.id)); // do arquivo + as que já estavam aqui
+    const folderOk = (id) => folderIds.has(id);
     for (const store of ['subjects', 'decks', 'cards']) {
       for (const rec of data[store]) {
         const cur = mode === 'merge' ? await t.get(store, rec.id) : undefined;
-        if (!cur) { await t.put(store, PICK[store](rec), { raw: true }); stats.added++; }
-        else if (ts(rec) > ts(cur)) { await t.put(store, PICK[store](rec), { raw: true }); stats.updated++; }
+        if (!cur) { await t.put(store, PICK[store](rec, folderOk), { raw: true }); stats.added++; }
+        else if (ts(rec) > ts(cur)) { await t.put(store, PICK[store](rec, folderOk), { raw: true }); stats.updated++; }
         else stats.kept++;
       }
     }

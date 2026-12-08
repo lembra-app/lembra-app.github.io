@@ -7,7 +7,7 @@
 export const DB_NAME = 'lembra';
 
 /** Stores cujos registros ganham `updated` a cada gravação. */
-export const STAMPED = ['subjects', 'decks', 'cards', 'settings'];
+export const STAMPED = ['subjects', 'decks', 'cards', 'settings', 'folders'];
 const isStamped = (store) => STAMPED.includes(store);
 
 const UPGRADES = [
@@ -28,7 +28,7 @@ const UPGRADES = [
   // v2: campo `updated` (ms) em matérias, baralhos, cards e configurações, para juntar backups
   // ("fica o modificado mais recentemente"). Nos dados que já existem, vale a data de criação/estudo.
   (db, transaction) => {
-    for (const name of STAMPED) {
+    for (const name of ['subjects', 'decks', 'cards', 'settings']) { // os STAMPED da época (folders veio na v4)
       const store = transaction.objectStore(name);
       store.openCursor().onsuccess = (e) => {
         const cur = e.target.result;
@@ -48,6 +48,23 @@ const UPGRADES = [
     const trash = db.createObjectStore('trash', { keyPath: 'id' });
     trash.createIndex('deletedAt', 'deletedAt');
     db.createObjectStore('trash_data', { keyPath: 'id' });
+  },
+  // v4: pastas para agrupar matérias e pausa. Store `folders` ({ id, name, paused, created, updated }); toda
+  // matéria ganha `folderId: null` (sem pasta) e `paused: false`. Nada mais muda (nem o `updated`).
+  (db, transaction) => {
+    db.createObjectStore('folders', { keyPath: 'id' });
+    transaction.objectStore('subjects').openCursor().onsuccess = (e) => {
+      const cur = e.target.result;
+      if (!cur) return;
+      const v = cur.value;
+      if (!('folderId' in v) || !('paused' in v)) {
+        // vindo direto da v1, o cursor da v2 corre junto neste mesmo upgrade e este pode ler a matéria antes
+        // dele gravar: refaz aqui o mesmo `updated` da v2 para não perdê-lo
+        const updated = typeof v.updated === 'number' ? v.updated : Math.max(v.created || 0, v.last || 0);
+        cur.update({ ...v, updated, folderId: v.folderId ?? null, paused: v.paused === true });
+      }
+      cur.continue();
+    };
   },
 ];
 export const DB_VERSION = UPGRADES.length;

@@ -1,7 +1,7 @@
 # Lembra — onde paramos
 
-Última sessão: sexta, 04/12/2026 (passos 1 a 10 concluídos; os últimos foram a tela "Sessão concluída" com parabéns,
-sequência de dias e backup, e a comemoração com confete e fogos). Tudo publicado na `main`.
+Última sessão: terça, 08/12/2026 (passos 1 a 11 concluídos; o último foi pastas para agrupar matérias e pausar/reativar
+pasta ou matéria, com banco na versão 4 e backup na versão 3). Tudo publicado na `main`.
 
 **App publicado em https://lembra-app.github.io/** (repositório público `lembra-app/lembra-app.github.io`, GitHub Pages). Para continuar, é só abrir esta pasta e rodar `bash dev.sh`.
 
@@ -37,7 +37,7 @@ no GitHub Pages) estão mais abaixo.
   testes dos dois lados.
 - `static/store.js` abre o banco com versão; para mudar a estrutura, acrescente uma função em `UPGRADES`
   (como as `MIGRATIONS` do Python). Stores: subjects, decks, cards, revlog, images (Blob), settings, meta e, desde a
-  versão 3 do banco, trash e trash_data (lixeira, passo 8).
+  versão 3 do banco, trash e trash_data (lixeira, passo 8) e, desde a versão 4, folders (pastas, passo 11).
 - Imagens: a tela redimensiona para no máximo 1600px (JPEG ~0.85; PNG com transparência continua PNG) e
   grava o **Blob** no IndexedDB. Os cards guardam `/media/<id>` (o mesmo formato do servidor, bom para a
   sync futura); a tela troca por `URL.createObjectURL` com cache e revoga quando a imagem é apagada.
@@ -138,15 +138,17 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 
 ## Para a próxima sessão
 
-1. Conferir na aba Actions se a publicação do passo 10 terminou e abrir https://lembra-app.github.io/ no iPad
-   (tocar em "Atualizar", estudar até o fim, ver a comemoração, a mensagem e o "Fazer backup agora" com a folha de
-   compartilhar de verdade). Não há `gh` neste Mac.
+1. Conferir na aba Actions se a publicação do passo 11 terminou e abrir https://lembra-app.github.io/ no iPad
+   (tocar em "Atualizar"; criar uma pasta, mover uma matéria, recolher, pausar e reativar; ver o aviso de reativação).
+   Fazer um backup antes de testar: o banco sobe para a versão 4 ao abrir. Não há `gh` neste Mac.
 2. Testar com a usuária no iPad e no iPhone (pelo endereço publicado, ou `bash dev.sh --lan` e `http://<IP-do-Mac>:8000`).
 3. Conferir a branch `claude/project-review-ac9127` (12 commits fora da `main`, ver passo 5) e decidir se apaga.
-   As branches `claude/emoji-materia`, `claude/estatisticas`, `claude/lixeira`, `claude/sessao-concluida` e `claude/confete` já estão na `main`.
+   As branches `claude/emoji-materia`, `claude/estatisticas`, `claude/lixeira`, `claude/sessao-concluida`, `claude/confete` e `claude/pastas` já estão na `main`.
 4. Mais tarde: sincronização entre aparelhos usando o backend Python guardado. Ele ainda não tem ícone da matéria,
-   estatísticas nem lixeira.
-5. Ideias em aberto: cards de lacuna (cloze), importar CSV/Anki, IA para gerar cards, fuzz nos intervalos.
+   estatísticas, lixeira, pastas nem pausa (ver passo 11 para o que falta lá).
+5. Possíveis melhorias das pastas: arrastar matéria para uma pasta na tela inicial (hoje é pelo editor da matéria) e
+   um filtro por pasta na agenda e nas estatísticas.
+6. Ideias em aberto: cards de lacuna (cloze), importar CSV/Anki, IA para gerar cards, fuzz nos intervalos.
    (Já feitos: modo offline no passo 2, testes de tela com Playwright no passo 5, estatísticas no passo 7.)
 
 ## Mapa do código
@@ -164,6 +166,7 @@ Minimalista e leve: **fundo branco, superfícies neutras e o rosa pastel só nos
 - `static/theme.js` — tema sem piscar e anti-iframe · `tests/e2e/` — testes de tela (Playwright)
 - `static/mensagens.js` — mensagens de parabéns da tela "Sessão concluída" (passo 9)
 - `static/confete.js` — comemoração com confete e fogos nessa mesma tela (passo 10)
+- `static/filas.js` — regra única de matéria "ativa" (pastas e pausa), filas de estudo, agenda e atrasados (passo 11)
 - `static/style.css` — todo o visual (paleta, fontes, tema claro/escuro, layout, animações)
 - `static/fonts/` — Fredoka e Nunito (woff2) + licenças OFL
 - `static/app.js` — toda a lógica da tela (ícones no topo, telas, editor, estudo, agenda, imagens locais)
@@ -588,6 +591,94 @@ Quando a tela de parabéns do passo 9 aparece, um `<canvas>` por cima da tela mo
     `montarDados` ou do editor de ícone. A versão anterior (passo 9, sem confete) também falhou 1 vez em 4 rodadas.
     Não consegui reproduzir de novo para achar a causa. Se voltar, o trace fica em `test-results/`.
 - **Capturas:** `design/capturas/confete-{1,2,3}-{390,ipad}-{claro,escuro}.png`, em 0,45 s, 1,1 s e 2,2 s.
+
+## Passo 11 (08/12/2026): pastas para agrupar matérias e pausar/reativar
+
+Pastas para agrupar matérias (ex.: "1º período", "Optativas") e um interruptor de pausa na pasta e na matéria, para
+tirar do estudo o que não está em uso sem perder nada.
+
+- **Dados:**
+  - Store nova `folders` ({ id UUID, name de 1 a 80 caracteres, paused, created, updated }). Um nível só: pasta não
+    tem pasta dentro.
+  - A matéria ganhou `folderId` (UUID da pasta ou `null` = "Sem pasta") e `paused`.
+  - **Banco na versão 4** (`UPGRADES[3]` em `static/store.js`): cria `folders` e põe `folderId: null, paused: false`
+    nas matérias que já existiam, sem mexer no `updated`. Achado no caminho: vindo direto da versão 1, o cursor da v2
+    e o da v4 correm juntos no mesmo upgrade e o da v4 lia a matéria antes da v2 gravar o `updated`. A v4 agora
+    refaz o mesmo cálculo da v2 (o teste de upgrade da v1 pegou isso).
+- **Regra única de "ativa"** (`subjectActive` em `static/filas.js`): `!materia.paused && !(pasta?.paused)`. A pasta e
+  a matéria têm interruptores independentes: reativar a pasta devolve cada matéria ao estado que ela já tinha.
+  - Usada nas filas (tudo, matéria, baralho), no "Estudar tudo", nos contadores da tela inicial, no limite diário
+    de novos e na agenda de 14 dias. O cálculo das filas e da agenda saiu do `app.js` para o `filas.js` (puro,
+    testado no Node).
+  - **Pausar nunca muda os cards** (nem `due`, nem estado, nem estabilidade). As estatísticas continuam contando
+    todo o histórico.
+- **Rotas novas no `local-api.js`:**
+  - `POST/PUT/DELETE /api/folders[/:id]`; `PUT /api/subjects/:id` aceita `folderId` e `paused`; `/api/state` devolve
+    `folders`.
+  - Pausar uma matéria (ou a pasta dela) **desliga o Modo prova** dela, no servidor local; a tela avisa antes com
+    "Pausar desliga o Modo prova desta matéria." Matéria pausada não liga o modo.
+  - Ao passar de inativa para ativa, a resposta traz `reactivated` com os atrasados (cards já estudados vencidos até
+    o fim de hoje). Nenhuma data muda.
+  - `POST /api/subjects/:id/pull-forward` e `POST /api/folders/:id/pull-forward` ("Revisar a matéria/pasta toda
+    hoje"): reaproveitam a função do Modo prova, que só traz para agora os cards **em revisão** com vencimento
+    futuro. Novos e em aprendizado não mudam. Matéria pausada → 409.
+- **Tela inicial:**
+  - Cada pasta é uma seção que abre e fecha (botão com `aria-expanded`, nome, nº de matérias e de revisões, seta)
+    e um menu "⋯" (Renomear, Pausar/Reativar, Excluir).
+  - O aberto/fechado fica no `localStorage` (`lembra-pastas-abertas`); pasta nova começa aberta.
+  - Ordem natural (`localeCompare` com `numeric`: "2º período" antes de "10º período"). "Sem pasta" vem por último.
+  - **Sem nenhuma pasta, a tela é a de antes.** Botão discreto "Nova pasta" ao lado de "Nova matéria".
+  - Matéria pausada fica cinza com o selo "Pausada" (ou "Pasta pausada") e continua abrindo. Na tela dela, o
+    estudo fica desativado com "Matéria pausada" e o botão "Reativar" (ou "Reativar pasta").
+  - Contraste medido (AA): selo 5,3:1 no claro e 7,1:1 no escuro; textos das pastas 5,5:1 e 6,7:1.
+- **Editor da matéria:** campo "Pasta" (só aparece se existir alguma pasta) e a chave "Pausar matéria".
+- **Reativar:** aviso "<Matéria> voltou! N cards atrasados já estão na revisão de hoje." (só "<Matéria> voltou!" se
+  N = 0; na pasta, a soma das matérias que voltaram) com o botão "Revisar a matéria toda hoje" (ou "a pasta"), que
+  depois diz quantos cards trouxe. Os avisos com botão agora quebram linha em vez de cortar o texto; sem espaço no
+  iPhone, o botão desce para baixo do texto.
+- **Excluir pasta:** as matérias não são excluídas, vão para "Sem pasta".
+  - A pasta vai para a lixeira como um tipo novo (`kind: 'folder'`), com a lista `subjectIds`. Aviso "Pasta foi
+    para a lixeira. As matérias continuam em Sem pasta · Desfazer".
+  - Restaurar: 409 se a pasta já existe. Voltam para ela só as matérias da lista que ainda existem **e** continuam
+    sem pasta (as que foram movidas para outra pasta nesse meio-tempo ficam onde estão).
+  - Matéria excluída guarda `folderId` e `paused` no retrato. Se a pasta não existe mais quando ela é restaurada, a
+    matéria volta em "Sem pasta" (não é erro). A regra dos 30 dias é a mesma.
+- **Backup versão 3:**
+  - Leva `folders` e o `folderId`/`paused` das matérias. Lê 1, 2 e 3; exporta sempre 3.
+  - Num arquivo 1 ou 2, pasta é sinal de arquivo forjado (só a lista vazia e os valores neutros são aceitos).
+  - Validação: id da pasta UUID, nome de 1 a 80, no máximo 500 pastas, `paused` booleano, chaves proibidas
+    (`__proto__` etc.) recusadas e lista branca ao gravar. `folderId` que não é UUID recusa o arquivo; UUID que não
+    aponta para nenhuma pasta vira `null`.
+  - "Juntar": pastas por id, fica a de `updated` maior. "Substituir tudo": as pastas atuais vão para a lixeira junto
+    com as matérias (cada uma com a sua lista de matérias).
+- **Backend Python (`app/`): NÃO tem pastas nem pausa** (de propósito, a tela não usa o backend). Para a sync futura
+  faltaria lá:
+  - tabela `folders` e as colunas `folder_id`/`paused` em `subjects`;
+  - as rotas de pasta e de pull-forward;
+  - a regra de "ativa" nas filas e contagens;
+  - o tipo `folder` na lixeira (que o backend também ainda não tem).
+- **Testes:**
+  - `tests/js/pastas.test.mjs` (15 testes):
+    - combinações da regra de ativa; ordem natural;
+    - filas, contagens, limite de novos e agenda ignorando pausadas; contagem de atrasados;
+    - upgrade de um banco v3 com dados;
+    - validação das rotas; pausar/reativar sem mudar nenhum card;
+    - pull-forward só em revisão com vencimento futuro; pausa desligando o Modo prova (matéria e pasta);
+    - excluir/restaurar pasta com uma matéria movida e outra excluída no meio; matéria cuja pasta sumiu;
+    - backup v3 ida e volta (substituir e juntar), "juntar" pelo `updated`, `folderId` órfão, v1/v2;
+    - casos hostis: `folderId` inválido, nome de 81, `paused` não booleano, `__proto__` numa pasta, 501 pastas,
+      campo extra.
+  - Os testes antigos passaram a esperar backup 3 e banco 4.
+  - E2E:
+    - criar pasta, mover a matéria pelo editor, recolher, recarregar e continuar recolhida;
+    - pausar a pasta e o "Estudar tudo" sumir; reativar e ver o aviso;
+    - excluir a pasta, a matéria em "Sem pasta" e Desfazer;
+    - matéria pausada pela chave do editor, estudo desativado e "Reativar".
+  - O teste de tela do backup passou a esperar a versão 3 (com `folders: []` e a matéria em "Sem pasta", ativa).
+  - **Totais:** JS 103/103, pytest 44/44, e2e 28/28 (WebKit com a tela do iPad e Chromium).
+- **Capturas:** `design/capturas/pastas-inicial-{390,820,1280}-{claro,escuro}.png` (uma pasta aberta, uma
+  recolhida, uma pausada e uma matéria pausada em "Sem pasta") e `pastas-reativar-aviso-{390,1280}-{claro,escuro}.png`.
+  Script: `design/capturas-pastas.mjs` (fora do git; também mede o contraste).
 
 ## Backend Python e detalhes locais (movido do README)
 

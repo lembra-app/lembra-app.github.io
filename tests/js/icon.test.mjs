@@ -75,11 +75,11 @@ async function seed() {
 }
 const icons = async () => Object.fromEntries((await ok('GET', '/api/state')).subjects.map((s) => [s.name, s.icon]));
 
-test('exportar gera versão 2 e importar preserva o ícone (substituir e juntar)', async () => {
+test('exportar gera versão 3 e importar preserva o ícone (substituir e juntar)', async () => {
   await seed();
   const file = JSON.parse(JSON.stringify(await buildBackup()));
-  assert.equal(VERSION, 2);
-  assert.equal(file.version, 2);
+  assert.equal(VERSION, 3);
+  assert.equal(file.version, 3);
   for (const mode of ['replace', 'merge']) {
     await applyBackup(parseBackup(JSON.stringify(file)).data, mode);
     assert.deepEqual(await icons(), { Anatomia: '👩‍⚕️', Direito: null }, mode);

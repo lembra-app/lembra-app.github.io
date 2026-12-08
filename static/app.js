@@ -24,6 +24,11 @@ const ICONS={
   alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  pause:'<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  play:'<polygon points="6 3 20 12 6 21 6 3"/>',
+  chevron:'<path d="m6 9 6 6 6-6"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 };
 const ic=(n,cls='')=>`<svg class="ico${cls?' '+cls:''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[n]}</svg>`;
 const emptyBox=(icon,title,text)=>`<div class="empty"><span class="em-ico">${ic(icon)}</span><b>${title}</b>${text}</div>`;
@@ -57,7 +62,9 @@ function fmtIvl(ms){
 // ---------- API ----------
 // Não há servidor: as mesmas rotas /api/... são atendidas por static/local-api.js, com os dados no
 // IndexedDB deste aparelho. O resto da tela continua falando "com a API" como antes.
-const S={subjects:[],decks:[],cards:[],revlog:[],settings:{newPerDay:20,retention:0.9},user:null,auth:false};
+const S={subjects:[],decks:[],cards:[],revlog:[],folders:[],settings:{newPerDay:20,retention:0.9},user:null,auth:false};
+const filasP=import('./filas.js');
+let F=null; // regra de "ativa" (pastas e pausa) e filas de estudo: static/filas.js
 let ready=false;
 const local=import('./local-api.js');
 local.then(L=>L.onImagesDeleted(forgetMedia),()=>{});
@@ -83,7 +90,7 @@ async function api(method,url,body){
 }
 async function loadState(){
   const st=await api('GET','/api/state');
-  S.user=st.email;S.auth=false;S.subjects=st.subjects;S.decks=st.decks;S.cards=st.cards;S.revlog=st.revlog;S.settings=st.settings;
+  S.user=st.email;S.auth=false;S.subjects=st.subjects;S.decks=st.decks;S.cards=st.cards;S.revlog=st.revlog;S.settings=st.settings;S.folders=st.folders||[];
   for(const c of S.cards)for(const u of [...c.front.imgs,...c.back.imgs])loadMedia(mediaId(u)); // já prepara as imagens
 }
 
@@ -111,25 +118,12 @@ function scopeCards(sc){
   if(sc.t==='m'){const ids=new Set(S.decks.filter(d=>d.subjectId===sc.id).map(d=>d.id));return S.cards.filter(c=>ids.has(c.deckId));}
   return S.cards;
 }
-function queues(cards,now=Date.now()){
-  const eod=endOfDay(now),sod=startOfDay(now),lim=S.settings.newPerDay;
-  const learnNow=[],learnSoon=[],rev=[],byDeck={};
-  for(const c of cards){
-    if(c.state==='learning'){if(c.due<=now)learnNow.push(c);else if(c.due<=now+20*MIN)learnSoon.push(c);}
-    else if(c.state==='review'){if(c.due<=eod)rev.push(c);}
-    else(byDeck[c.deckId]||(byDeck[c.deckId]=[])).push(c);
-  }
-  const intro={};
-  for(const r of S.revlog)if(r.ts>=sod&&r.prev==='new')intro[r.deckId]=(intro[r.deckId]||0)+1;
-  const news=[];
-  for(const k in byDeck){
-    byDeck[k].sort((a,b)=>a.created-b.created);
-    news.push(...byDeck[k].slice(0,Math.max(0,lim-(intro[k]||0))));
-  }
-  const by=f=>(a,b)=>a[f]-b[f];
-  learnNow.sort(by('due'));learnSoon.sort(by('due'));rev.sort(by('due'));news.sort(by('created'));
-  return{learnNow,learnSoon,rev,news};
-}
+// as filas ficam em static/filas.js (testadas no Node) e ignoram matérias pausadas ou em pasta pausada
+const qdata=()=>({subjects:S.subjects,decks:S.decks,folders:S.folders,revlog:S.revlog,newPerDay:S.settings.newPerDay});
+function queues(cards,now=Date.now()){return F.queues(cards,qdata(),now);}
+const folderOf=id=>id?S.folders.find(f=>f.id===id)||null:null;
+const subjFolder=s=>s&&s.folderId?folderOf(s.folderId):null;
+const pauseOf=s=>F.pauseReason(s,subjFolder(s)); // 'subject' | 'folder' | null
 const pickNext=q=>q.learnNow[0]||q.rev[0]||q.news[0]||q.learnSoon[0]||null;
 const total=q=>q.learnNow.length+q.learnSoon.length+q.rev.length+q.news.length;
 const counts=q=>`<span class="cnt"><b class="n">${q.news.length}</b> novos</span><span class="cnt"><b class="l">${q.learnNow.length+q.learnSoon.length}</b> aprender</span><span class="cnt"><b class="r">${q.rev.length}</b> revisar</span>`;
@@ -180,10 +174,15 @@ const EMOJIS=[['📚','Livros'],['📖','Livro aberto'],['✏️','Lápis'],['�
   ['🎀','Laço'],['✨','Brilhos'],['💗','Coração rosa'],['🦋','Borboleta'],['🌷','Tulipa'],['🍓','Morango'],
   ['🧁','Cupcake'],['🐱','Gatinho'],['🐶','Cachorrinho'],['☕','Café']];
 const EXAM_NOTE='Todos os cards desta matéria vão voltar para revisão todo dia, mesmo os que você já sabe. Use perto da prova. Ao desligar, ou depois da data da prova, os intervalos normais voltam sozinhos.';
-function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,icon,onDelete}){return new Promise(res=>{
-  let col=color,examOn=!!(exam&&exam.examMode),ico=icon||'';const withIcon=icon!==undefined;
+function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,icon,onDelete,maxLen=60,folderId,paused}){return new Promise(res=>{
+  let col=color,examOn=!!(exam&&exam.examMode),ico=icon||'',pauseOn=!!paused;const withIcon=icon!==undefined;
+  // pasta: só aparece quando existe alguma (quem não usa pastas não vê diferença); pausa: só ao editar
+  const withFolder=folderId!==undefined&&S.folders.length>0,withPause=paused!==undefined;
+  const folders=S.folders.slice().sort((a,b)=>F.naturalCompare(a.name,b.name));
   const o=openModal(`<h3>${esc(title)}</h3>
-    <div class="field"><label class="lb">Nome</label><input type="text" id="nm" maxlength="60"></div>
+    <div class="field"><label class="lb" for="nm">Nome</label><input type="text" id="nm" maxlength="${maxLen}"></div>
+    ${withFolder?`<div class="field"><label class="lb" for="nm-folder">Pasta</label><select id="nm-folder"><option value="">Sem pasta</option>${folders.map(f=>`<option value="${esc(f.id)}"${f.id===folderId?' selected':''}>${esc(f.name)}${f.paused?' (pausada)':''}</option>`).join('')}</select></div>`:''}
+    ${withPause?`<div class="field"><div class="lbrow"><span class="lb" id="pz-lb">Pausar matéria</span><button type="button" class="switch" role="switch" aria-checked="${pauseOn}" aria-labelledby="pz-lb" aria-describedby="pz-hint" data-pause></button></div><p class="hint" id="pz-hint" style="margin:4px 0 0">Pausada, a matéria sai das revisões e dos novos de hoje. Nenhum card muda: ao reativar, tudo continua de onde parou.</p></div>`:''}
     ${withColor?`<div class="field"><label class="lb">Cor</label><div class="swatches">${COLORS.map(c=>`<div class="sw${c===col?' on':''}" style="--c:${c}" data-c="${c}" role="button" aria-label="Cor ${c}">${ic('check')}</div>`).join('')}<label class="sw sw-custom${COLORS.includes(col)?'':' on'}" title="Escolher outra cor" style="--c:${esc(col)}">${ic('check')}<input type="color" data-custom value="${esc(col)}" aria-label="Escolher outra cor"></label></div></div>`:''}
     ${withIcon?`<div class="field"><span class="lb" id="ic-lb">Ícone</span>
       <div class="emojis" role="radiogroup" aria-labelledby="ic-lb"><button type="button" class="emo emo-none" role="radio" data-ico="" aria-checked="${!ico}" aria-label="Sem ícone (mostra a inicial do nome)">Sem ícone</button>${EMOJIS.map(([e,l])=>`<button type="button" class="emo" role="radio" data-ico="${e}" aria-checked="${e===ico}" aria-label="${l}">${e}</button>`).join('')}</div>
@@ -211,6 +210,8 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,icon
       if(examOn&&dt&&dt<isoDay()){$('.err',o).textContent='A data da prova já passou.';return;}
       out.examMode=examOn;out.examUntil=dt;
     }
+    if(withFolder)out.folderId=$('#nm-folder',o).value||null;
+    if(withPause)out.paused=pauseOn;
     o.onClose=null;res(out);o.close();};
   inp.addEventListener('keydown',e=>{if(e.key==='Enter')submit()});
   o.addEventListener('input',e=>{
@@ -221,6 +222,8 @@ function nameModal({title,name='',color=COLORS[0],withColor=false,exam=null,icon
     lab.style.setProperty('--c',col);
   });
   o.addEventListener('click',e=>{
+    const px=e.target.closest('[data-pause]');
+    if(px){pauseOn=!pauseOn;px.setAttribute('aria-checked',String(pauseOn));return;}
     const sx=e.target.closest('[data-exam]');
     if(sx){examOn=!examOn;sx.setAttribute('aria-checked',String(examOn));$('.exam-on',o).hidden=!examOn;return;}
     const em=e.target.closest('[data-ico]');
@@ -403,6 +406,57 @@ async function removeCard(card){
   trashedToast('Card',e);render();return true;
 }
 
+// ---------- pastas: menu, pausar/reativar, excluir ----------
+/** Aviso de reativação, com "Revisar a matéria (ou pasta) toda hoje" (antecipa os cards em revisão). */
+function reactivatedToast(kind,id,name,n){
+  const msg=`${short(name)} voltou!${n?` ${n} ${n===1?'card atrasado já está':'cards atrasados já estão'} na revisão de hoje.`:''}`;
+  toast(msg,{action:kind==='folder'?'Revisar a pasta toda hoje':'Revisar a matéria toda hoje',onAction:async()=>{
+    let r;try{r=await api('POST',`/api/${kind==='folder'?'folders':'subjects'}/${encodeURIComponent(id)}/pull-forward`);}
+    catch(e){toast(e.message);return;}
+    await loadState();render();
+    toast(r.pulled?`${r.pulled} ${r.pulled===1?'card trazido':'cards trazidos'} para hoje`:'Nenhum card para trazer: o resto já estava para hoje');
+  }});
+}
+async function setFolderPaused(f,paused){
+  const exams=S.subjects.filter(s=>s.folderId===f.id&&s.examActive&&!s.paused);
+  if(paused&&exams.length&&!await askConfirm(`Pausar desliga o Modo prova ${exams.length===1?`da matéria “${esc(exams[0].name)}”`:`de ${exams.length} matérias desta pasta`}.`,'Pausar'))return;
+  const r=await api('PUT','/api/folders/'+encodeURIComponent(f.id),{paused});
+  await loadState();render();
+  if(r.reactivated)reactivatedToast('folder',f.id,f.name,r.reactivated.overdue);
+  else if(paused)toast(`Pasta pausada${r.examOff?'; o Modo prova foi desligado':''}`);
+}
+async function removeFolder(f){
+  const n=S.subjects.filter(s=>s.folderId===f.id).length;
+  if(!await askConfirm(`Excluir a pasta “${esc(f.name)}”? ${n?`As ${plural(n,'matéria','matérias')} dela não são excluídas: passam para “Sem pasta”. `:''}${await trashNote()}`))return;
+  const e=await api('DELETE','/api/folders/'+encodeURIComponent(f.id));
+  await loadState();render();
+  toast('Pasta foi para a lixeira. As matérias continuam em Sem pasta',{action:'Desfazer',onAction:async()=>{
+    try{await api('POST','/api/trash/'+encodeURIComponent(e.id)+'/restore');}
+    catch(err){await infoModal('Não deu para desfazer',err.message);return;}
+    await loadState();trash.data=null;render();toast('Pasta restaurada');
+  }});
+}
+function folderMenu(f){return new Promise(res=>{
+  const o=openModal(`<h3 class="menu-h">${ic('folder')}<span>${esc(f.name)}</span></h3>
+    <div class="menu-list" role="group" aria-label="Opções da pasta">
+      <button class="btn" data-x="rename">${ic('edit')}Renomear</button>
+      <button class="btn" data-x="pause">${ic(f.paused?'play':'pause')}${f.paused?'Reativar':'Pausar'}</button>
+      <button class="btn danger" data-x="del">${ic('trash')}Excluir</button>
+    </div>
+    <div class="row end"><button class="btn" data-x="no">Cancelar</button></div>`);
+  o.onClose=()=>res();
+  setTimeout(()=>{const b=$('[data-x=rename]',o);if(b)b.focus();},30);
+  o.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-x]');if(!b)return;
+    const x=b.dataset.x;o.onClose=null;o.close();
+    if(x==='rename'){const r=await nameModal({title:'Renomear pasta',name:f.name,maxLen:80});
+      if(r){Object.assign(f,await api('PUT','/api/folders/'+encodeURIComponent(f.id),{name:r.name}));render();}}
+    else if(x==='pause')await setFolderPaused(f,!f.paused);
+    else if(x==='del')await removeFolder(f);
+    res();
+  });
+})}
+
 // ---------- tema (só neste aparelho) ----------
 // "auto" segue o sistema; "light"/"dark" forçam. O index.html aplica a escolha antes de desenhar.
 const THEMES=[['auto','Automático'],['light','Claro'],['dark','Escuro']];
@@ -451,7 +505,7 @@ async function exportBackupFlow(){
 function importBackupFlow(parsed,settingsModal){return new Promise(res=>{
   const sm=parsed.summary;
   const o=openModal(`<h3>Importar backup</h3>
-    <p style="margin-top:0"><b>${pl(sm.subjects,'matéria','matérias')}, ${pl(sm.cards,'card','cards')}, ${pl(sm.images,'imagem','imagens')}</b><br><span class="hint">exportado em ${esc(fmtBR(sm.exportedAt))}</span></p>
+    <p style="margin-top:0"><b>${sm.folders?pl(sm.folders,'pasta','pastas')+', ':''}${pl(sm.subjects,'matéria','matérias')}, ${pl(sm.cards,'card','cards')}, ${pl(sm.images,'imagem','imagens')}</b><br><span class="hint">exportado em ${esc(fmtBR(sm.exportedAt))}</span></p>
     <div class="radios" role="radiogroup" aria-label="Como importar">
       <label class="radio"><input type="radio" name="bkmode" value="merge" checked><span><b>Juntar com o que já tenho</b><small>Soma os dois lados. Se o mesmo item existir nos dois, fica o mais recente.</small></span></label>
       <label class="radio"><input type="radio" name="bkmode" value="replace"><span><b>Substituir tudo</b><small>Apaga o que está neste aparelho e fica só com o backup.</small></span></label>
@@ -549,6 +603,36 @@ let study={key:'',cardId:null,showing:false,done:0,pv:null,busy:false};
 const subjectOf=id=>S.subjects.find(s=>s.id===id);
 const deckOf=id=>S.decks.find(d=>d.id===id);
 
+// ---------- pastas na tela inicial ----------
+const OPEN_KEY='lembra-pastas-abertas';
+// { id: true/false }; pasta que não está aqui conta como aberta (pasta nova começa aberta)
+function openFolders(){try{const v=JSON.parse(localStorage.getItem(OPEN_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch(e){return {};}}
+function setFolderOpen(id,on){const m=openFolders();m[id]=!!on;try{localStorage.setItem(OPEN_KEY,JSON.stringify(m));}catch(e){}}
+const isOpen=id=>openFolders()[id]!==false;
+const pauseChip=s=>{const r=pauseOf(s);return r?`<span class="pause-chip">${ic('pause')}${r==='folder'?'Pasta pausada':'Pausada'}</span>`:'';};
+function subjCard(s){
+  const decks=S.decks.filter(d=>d.subjectId===s.id),cs=scopeCards({t:'m',id:s.id}),q=queues(cs),n=cs.length,paused=!!pauseOf(s);
+  return `<div class="item subj${paused?' paused':''}" style="--c:${esc(s.color)}" data-href="#/m/${esc(s.id)}">${ic('book','subj-deco')}${s.icon?`<span class="subj-ini emo-ini" aria-hidden="true">${esc(s.icon)}</span>`:`<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>`}${paused?pauseChip(s):examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${paused?'<span class="cnt">fora das revisões</span>':counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`;
+}
+function folderSection(f,subs){
+  const id=f?f.id:'sem-pasta',open=isOpen(id),cs=subs.flatMap(s=>scopeCards({t:'m',id:s.id})),rev=queues(cs).rev.length;
+  const name=f?f.name:'Sem pasta';
+  const sub=`${plural(subs.length,'matéria','matérias')}${f&&f.paused?'':` · ${rev} para revisar`}`;
+  return `<section class="fold${f&&f.paused?' paused':''}" data-fold="${esc(id)}">
+    <div class="fold-head"><button type="button" class="fold-btn" data-a="fold-toggle" data-id="${esc(id)}" aria-expanded="${open}" aria-controls="fold-${esc(id)}">
+      <span class="fold-ico" aria-hidden="true">${ic('folder')}</span><span class="fold-t"><span class="fold-name">${esc(name)}</span><span class="fold-sub">${sub}</span></span>${f&&f.paused?`<span class="pause-chip">${ic('pause')}Pausada</span>`:''}<span class="fold-chev" aria-hidden="true">${ic('chevron')}</span></button>
+      ${f?`<button type="button" class="icon fold-menu" data-a="folder-menu" data-id="${esc(f.id)}" aria-label="Opções da pasta ${esc(name)}">${ic('more')}</button>`:''}</div>
+    <div class="fold-body" id="fold-${esc(id)}"${open?'':' hidden'}>${subs.length?`<div class="grid two">${subs.map(subjCard).join('')}</div>`:`<p class="hint fold-empty">Nenhuma matéria aqui. Para mover uma, abra a matéria e toque em editar.</p>`}</div>
+  </section>`;
+}
+function homeSubjects(list){
+  if(!S.folders.length)return list.length?`<div class="grid two">${list.map(subjCard).join('')}</div>`:'';
+  const folders=S.folders.slice().sort((a,b)=>F.naturalCompare(a.name,b.name));
+  const out=folders.map(f=>folderSection(f,list.filter(s=>s.folderId===f.id)));
+  const none=list.filter(s=>!folderOf(s.folderId));
+  if(none.length)out.push(folderSection(null,none));
+  return out.join('');
+}
 function viewHome(){
   const all=queues(S.cards),sod=startOfDay();
   const today=S.revlog.filter(r=>r.ts>=sod).length;
@@ -562,12 +646,18 @@ function viewHome(){
       ${S.cards.length?`<div class="hero-links"><a class="btn soft" href="#/revisoes">${ic('calendar')}Ver agenda de revisões</a><a class="btn soft" href="#/estatisticas">${ic('chart')}Estatísticas</a></div>`:''}
     </section>
     <h2>Matérias</h2>
-    ${list.length?`<div class="grid two">${list.map(s=>{
-      const decks=S.decks.filter(d=>d.subjectId===s.id),q=queues(scopeCards({t:'m',id:s.id})),n=scopeCards({t:'m',id:s.id}).length;
-      return `<div class="item subj" style="--c:${esc(s.color)}" data-href="#/m/${esc(s.id)}">${ic('book','subj-deco')}${s.icon?`<span class="subj-ini emo-ini" aria-hidden="true">${esc(s.icon)}</span>`:`<span class="subj-ini" aria-hidden="true">${esc((s.name.trim()[0]||'?').toUpperCase())}</span>`}${examChip(s)}<div class="body"><div class="name">${esc(s.name)}</div><div class="sub">${decks.length} ${decks.length===1?'baralho':'baralhos'} · ${n} cards</div><div class="chips">${counts(q)}</div></div><span class="subj-go" aria-hidden="true">${ic('next')}</span></div>`}).join('')}</div>`
-    :emptyBox('book','Nenhuma matéria ainda','Crie uma pasta para cada matéria da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos.')}
-    <div style="margin-top:16px"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button></div>
+    ${list.length||S.folders.length?homeSubjects(list)
+    :emptyBox('book','Nenhuma matéria ainda','Crie uma matéria para cada disciplina da faculdade (ex.: Anatomia, Direito Civil) e, dentro dela, os baralhos. Para agrupar matérias, use as pastas.')}
+    <div class="row home-new"><button class="btn primary" data-a="new-subject">${ic('plus')}Nova matéria</button><button class="btn soft" data-a="new-folder">${ic('folder')}Nova pasta</button></div>
   </main>`;
+}
+/** Faixa da matéria pausada: estudar desativado, a frase e "Reativar" (a pasta, se é ela que está pausada). */
+function pausedBar(s,studyLabel){
+  const r=pauseOf(s),f=subjFolder(s);
+  const why=r==='folder'?`<b>Matéria pausada</b><span> · a pasta “${esc(f.name)}” está pausada</span>`:'<b>Matéria pausada</b>';
+  const btn=r==='folder'?`<button class="btn primary" data-a="folder-resume" data-id="${esc(f.id)}">${ic('play')}Reativar pasta</button>`
+    :`<button class="btn primary" data-a="subject-resume" data-id="${esc(s.id)}">${ic('play')}Reativar</button>`;
+  return `<div class="paused-bar" role="note"><p class="pb-t">${ic('pause')}<span>${why}</span></p><div class="pb-acts"><button class="btn" disabled>${esc(studyLabel)}</button>${btn}</div></div>`;
 }
 function viewSubject(id){
   const s=subjectOf(id);if(!s)return null;
@@ -576,7 +666,7 @@ function viewSubject(id){
   return `<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>${s.icon?`<span class="h-emo" aria-hidden="true">${esc(s.icon)}</span>`:''}${esc(s.name)}</h1><button class="icon" data-a="edit-subject" aria-label="Editar matéria">${ic('edit')}</button><button class="icon danger" data-a="del-subject" data-id="${esc(s.id)}" aria-label="Excluir matéria">${ic('trash')}</button></header>
   <main class="wrap">
     ${s.examActive?`<div class="exam-row">${examChip(s)}<span class="hint">Os cards desta matéria voltam todo dia.</span></div>`:''}
-    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${esc(id)}">Estudar matéria</a>`:''}</div>
+    ${pauseOf(s)?pausedBar(s,'Estudar matéria'):`<div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/m/${esc(id)}">Estudar matéria</a>`:''}</div>`}
     <h2>Baralhos</h2>
     ${decks.length?`<div class="grid">${decks.map(d=>{
       const cs=scopeCards({t:'d',id:d.id}),dq=queues(cs),seen=cs.filter(c=>c.state!=='new').length;
@@ -591,12 +681,6 @@ const WD=['dom','seg','ter','qua','qui','sex','sáb'];
 const dayIdx=t=>Math.round((startOfDay(t)-startOfDay())/DAY); // 0 = hoje, 1 = amanhã...
 const pad2=n=>String(n).padStart(2,'0');
 const shortDate=t=>{const w=new Date(t);return WD[w.getDay()]+' '+pad2(w.getDate())+'/'+pad2(w.getMonth()+1);};
-// em qual "dia" da previsão o card cai (0 = hoje, já incluindo os atrasados)
-function bucket(c,now){
-  if(c.state==='new')return 0; // card novo liberado para hoje
-  if(c.state==='learning')return c.due<=endOfDay(now)?0:Math.max(0,dayIdx(c.due));
-  return Math.max(0,dayIdx(c.due));
-}
 function dueInfo(c,now=Date.now()){
   if(c.state==='new')return{label:'hoje',sub:'novo',late:false};
   if(c.state==='learning')return{label:c.due<=now?'agora':'em '+fmtIvl(c.due-now),sub:'em aprendizado',late:false};
@@ -626,16 +710,13 @@ function viewAgenda(){
   const now=Date.now(),head=`<header class="top"><a class="icon" href="#/" aria-label="Voltar">${ic('back')}</a><h1>Revisões</h1></header>`;
   let base=S.cards;
   if(agenda.subject){const ids=new Set(S.decks.filter(d=>d.subjectId===agenda.subject).map(d=>d.id));base=base.filter(c=>ids.has(c.deckId));}
-  const studied=base.filter(c=>c.state==='learning'||c.state==='review');
-  const newToday=queues(base,now).news;                       // novos liberados para hoje (respeita o limite diário)
-  const waiting=base.filter(c=>c.state==='new').length-newToday.length; // novos acima do limite de hoje
+  // só matérias ativas (pausadas ficam fora); novos liberados respeitam o limite diário (static/filas.js)
+  const A=F.agenda(base,qdata(),now),studied=A.studied,newToday=A.newToday,waiting=A.waiting,bucket=A.bucket;
   if(!S.cards.some(c=>c.state!=='new')&&!newToday.length)return `${head}<main class="wrap"><div style="margin-top:12px">${emptyBox('calendar','Nada para estudar ainda','Crie cards e eles aparecem aqui. Depois de estudados, a agenda mostra quando cada um volta.')}</div></main>`;
-  const cards=studied.concat(newToday);
-  const counts=Array(14).fill(0);let later=0;
-  for(const c of cards){const b=bucket(c,now);if(b<14)counts[b]++;else later++;}
+  const cards=A.cards,counts=A.counts,later=A.later;
   const max=Math.max(1,...counts);
-  let list=cards.slice().sort((a,b)=>bucket(a,now)-bucket(b,now)||(a.state==='new')-(b.state==='new')||a.due-b.due||a.created-b.created);
-  if(agenda.day!==null)list=list.filter(c=>{const b=bucket(c,now);return agenda.day>=14?b>=14:b===agenda.day;});
+  let list=cards.slice().sort((a,b)=>bucket(a)-bucket(b)||(a.state==='new')-(b.state==='new')||a.due-b.due||a.created-b.created);
+  if(agenda.day!==null)list=list.filter(c=>{const b=bucket(c);return agenda.day>=14?b>=14:b===agenda.day;});
   const decks=new Map(S.decks.map(d=>[d.id,d]));
   const bars=counts.map((n,i)=>{
     const t=new Date(now+i*DAY);
@@ -676,7 +757,7 @@ async function loadTrash(){
   finally{trash.loading=false;}
   if(curHash()[0]==='lixeira')render();
 }
-const KIND={subject:['book','Matéria'],deck:['layers','Baralho'],card:['edit','Card']};
+const KIND={subject:['book','Matéria'],deck:['layers','Baralho'],card:['edit','Card'],folder:['folder','Pasta']};
 function agoText(ms){const n=Math.floor(ms/DAY);return n<=0?'hoje':n===1?'ontem':`há ${n} dias`;}
 function leftText(ms){const n=Math.ceil(ms/DAY);return ms<=0?'some em breve':n===1?'some em 1 dia':`some em ${n} dias`;}
 function viewTrash(){
@@ -687,7 +768,7 @@ function viewTrash(){
   const rows=r.items.map(e=>{
     const [icon,label]=KIND[e.kind]||KIND.card,o=e.origin||{};
     const from=e.kind==='card'?[o.subject,o.deck].filter(Boolean).join(' › '):e.kind==='deck'?(o.subject||''):'';
-    const what=e.kind==='card'?'':`${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' · ':''}${plural(e.counts.cards,'card','cards')}`;
+    const what=e.kind==='card'?'':e.kind==='folder'?plural(e.counts.subjects||0,'matéria','matérias'):`${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' · ':''}${plural(e.counts.cards,'card','cards')}`;
     const ico=e.icon?`<span class="tr-emo" aria-hidden="true">${esc(e.icon)}</span>`:ic(icon);
     return `<li class="tr-item"><span class="tr-ico" aria-hidden="true">${ico}</span><div class="t">
         <div class="q"><span class="tr-kind">${label}</span> ${esc(e.title)}</div>
@@ -703,11 +784,11 @@ async function trashRestore(id){
   const e=trash.data&&trash.data.items.find(x=>x.id===id);
   try{await api('POST','/api/trash/'+encodeURIComponent(id)+'/restore');}
   catch(err){await infoModal('Não deu para restaurar',err.message);return;}
-  await loadState();trash.data=null;render();toast(e?`${(KIND[e.kind]||KIND.card)[1]} restaurado${e.kind==='subject'?'a':''}`:'Restaurado');
+  await loadState();trash.data=null;render();toast(e?`${(KIND[e.kind]||KIND.card)[1]} restaurad${e.kind==='subject'||e.kind==='folder'?'a':'o'}`:'Restaurado');
 }
 async function trashPurge(id){
   const e=trash.data&&trash.data.items.find(x=>x.id===id);if(!e)return;
-  const extra=e.kind==='card'?'':` (${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' e ':''}${plural(e.counts.cards,'card','cards')})`;
+  const extra=e.kind==='card'?'':e.kind==='folder'?' (as matérias não são afetadas)':` (${e.kind==='subject'?plural(e.counts.decks,'baralho','baralhos')+' e ':''}${plural(e.counts.cards,'card','cards')})`;
   if(!await askConfirm(`Excluir de vez “${esc(e.title)}”${esc(extra)}? Isso não dá para desfazer.`,'Excluir de vez'))return;
   await api('DELETE','/api/trash/'+encodeURIComponent(id));trash.data=null;render();toast('Excluído de vez');
 }
@@ -798,7 +879,7 @@ function viewDeck(id){
   const s=subjectOf(d.subjectId),q=queues(scopeCards({t:'d',id}));
   return `<header class="top"><a class="icon" href="#/m/${esc(d.subjectId)}" aria-label="Voltar">${ic('back')}</a><h1>${esc(d.name)}</h1><button class="icon" data-a="edit-deck" aria-label="Editar baralho">${ic('edit')}</button><button class="icon danger" data-a="del-deck" data-id="${esc(d.id)}" aria-label="Excluir baralho">${ic('trash')}</button></header>
   <main class="wrap">
-    <div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${esc(id)}">Estudar</a>`:''}</div>
+    ${s&&pauseOf(s)?pausedBar(s,'Estudar'):`<div class="bar2"><div>${counts(q)}</div>${total(q)?`<a class="btn primary" href="#/study/d/${esc(id)}">Estudar</a>`:''}</div>`}
     <div class="row" style="margin-top:14px"><button class="btn primary" data-a="new-card">${ic('plus')}Novo card</button></div>
     <div class="search">${ic('search')}<input type="text" id="q" placeholder="Buscar nos cards…" aria-label="Buscar"></div>
     <div id="cards" style="margin-top:12px">${cardRows(id)}</div>
@@ -851,8 +932,11 @@ function viewStudy(h){
   // progresso da sessão: revisados agora / (revisados + o que ainda falta na fila)
   const left=total(q),pct=study.done+left?Math.round(study.done/(study.done+left)*100):100;
   const head=`<header class="top"><a class="icon" href="${esc(back)}" aria-label="Sair">${ic('close')}</a><div class="counts"><div><b class="n">${q.news.length}</b>novos</div><div><b class="l">${q.learnNow.length+q.learnSoon.length}</b>aprender</div><div><b class="r">${q.rev.length}</b>revisar</div></div><span style="width:44px"></span><div class="sprog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da sessão"><span style="width:${pct}%"></span></div></header>`;
+  const scopeSubj=sc.t==='m'?subjectOf(sc.id):sc.t==='d'?subjectOf(deckOf(sc.id).subjectId):null;
+  if(!card&&!study.done&&scopeSubj&&pauseOf(scopeSubj))
+    return `<div class="study">${head}<main class="stage"><div class="done"><span class="done-ico">${ic('pause')}</span><h2>Matéria pausada</h2><p>Reative a matéria para voltar a estudar. Nenhum card foi alterado.</p><a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
   if(!card){
-    const future=scopeCards(sc).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
+    const future=F.activeCards(scopeCards(sc),qdata()).filter(c=>c.state==='review'&&c.due>endOfDay(now)).sort((a,b)=>a.due-b.due)[0];
     const next=future?`<p>Próxima revisão: ${fmtIvl(future.due-now).replace(/^1 dia$/,'amanhã').replace(/^(\d+) dias$/,'em $1 dias')}.</p>`:'';
     if(!study.done)return `<div class="study">${head}<main class="stage"><div class="done"><span class="done-ico">${ic('heart')}</span><h2>Tudo em dia!</h2><p>Não há nada para estudar neste momento.</p>${next}<a class="btn primary big" href="${esc(back)}">Voltar</a></div></main></div>`;
     queueMicrotask(celebrate); // depois de a tela de parabéns estar no lugar
@@ -933,13 +1017,30 @@ app.addEventListener('click',async e=>{
       case 'backup-later':await BK.snoozeBackupReminder(3);await refreshBackupInfo();render();break;
       case 'show':await showAnswer();break;
       case 'rate':rate(+a.dataset.g);break;
-      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,icon:null,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
+      case 'new-subject':{const r=await nameModal({title:'Nova matéria',withColor:true,icon:null,folderId:null,exam:{examMode:false,examUntil:null},color:COLORS[S.subjects.length%COLORS.length]});
         if(r){const {pulledForward,...sub}=await api('POST','/api/subjects',r);S.subjects.push(sub);render();if(sub.examActive)toast('Modo prova ligado');}break;}
       case 'edit-subject':{const s=subjectOf(h[1]);if(!s)break;
-        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,icon:s.icon||null,withColor:true,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
-        if(r){const was=s.examActive,{pulledForward:n=0,...sub}=await api('PUT','/api/subjects/'+s.id,r);Object.assign(s,sub);
+        const r=await nameModal({title:'Editar matéria',name:s.name,color:s.color,icon:s.icon||null,withColor:true,folderId:s.folderId||null,paused:!!s.paused,exam:{examMode:s.examActive,examUntil:s.examUntil},onDelete:()=>removeSubject(s)});
+        if(r){
+          // pausar (ou ir para uma pasta pausada) desliga o Modo prova: avisa antes
+          const f=r.folderId!==undefined?folderOf(r.folderId):subjFolder(s);
+          if(r.examMode&&!F.subjectActive({paused:r.paused??s.paused},f)&&!await askConfirm('Pausar desliga o Modo prova desta matéria.','Pausar'))break;
+          const was=s.examActive,{pulledForward:n=0,examOff,reactivated,...sub}=await api('PUT','/api/subjects/'+s.id,r);Object.assign(s,sub);
           if(n)await loadState(); // os cards antecipados entram na fila e nos contadores de hoje
-          render();if(sub.examActive&&!was)toast(n?`Modo prova ligado: ${n} ${n===1?'card volta':'cards voltam'} hoje`:'Modo prova ligado');}break;}
+          render();
+          if(reactivated)reactivatedToast('subject',s.id,s.name,reactivated.overdue);
+          else if(examOff)toast('Matéria pausada; o Modo prova foi desligado');
+          else if(sub.examActive&&!was)toast(n?`Modo prova ligado: ${n} ${n===1?'card volta':'cards voltam'} hoje`:'Modo prova ligado');
+        }break;}
+      case 'subject-resume':{const s=subjectOf(a.dataset.id);if(!s)break;
+        const {reactivated,...sub}=await api('PUT','/api/subjects/'+s.id,{name:s.name,color:s.color,paused:false});Object.assign(s,sub);render();
+        if(reactivated)reactivatedToast('subject',s.id,s.name,reactivated.overdue);break;}
+      case 'new-folder':{const r=await nameModal({title:'Nova pasta',maxLen:80});
+        if(r){const f=await api('POST','/api/folders',{name:r.name});S.folders.push(f);setFolderOpen(f.id,true);render();toast('Pasta criada');}break;}
+      case 'fold-toggle':{const id=a.dataset.id,on=a.getAttribute('aria-expanded')!=='true';
+        a.setAttribute('aria-expanded',String(on));const body=document.getElementById('fold-'+id);if(body)body.hidden=!on;setFolderOpen(id,on);break;}
+      case 'folder-menu':{const f=folderOf(a.dataset.id);if(f)await folderMenu(f);break;}
+      case 'folder-resume':{const f=folderOf(a.dataset.id);if(f)await setFolderPaused(f,false);break;}
       case 'new-deck':{const r=await nameModal({title:'Novo baralho'});
         if(r){S.decks.push(await api('POST','/api/decks',{subjectId:h[1],name:r.name}));render();}break;}
       case 'edit-deck':{const d=deckOf(h[1]);if(!d)break;
@@ -989,7 +1090,7 @@ window.addEventListener('hashchange',()=>{stopCelebration();window.scrollTo(0,0)
 // ---------- início ----------
 (async function init(){
   syncThemeColor();
-  try{await loadState();}
+  try{F=await filasP;await loadState();}
   catch(e){console.error(e);ready=true;app.innerHTML=`<main class="wrap" style="padding-top:40px">${emptyBox('alert','Não consegui abrir seus dados','Este navegador não deixou o Lembra guardar dados (por exemplo, numa janela anônima). Abra numa janela normal do Safari ou do Chrome.')}</main>`;return;}
   try{BK=await backupP;await refreshBackupInfo();}catch(e){console.error(e);}
   try{MSG=await msgP;}catch(e){console.error(e);}

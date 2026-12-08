@@ -125,7 +125,9 @@ test('criar, estudar, exportar e importar backup (Juntar)', async ({ page }, tes
   expect(json.format).toBe('lembra-backup');
   expect([json.subjects.length, json.decks.length, json.cards.length, json.revlog.length]).toEqual([1, 1, 1, 1]);
   expect(json.subjects[0].color).toBe(COR);
-  expect(json.version).toBe(2);
+  expect(json.version).toBe(3);
+  expect(json.folders).toEqual([]);
+  expect([json.subjects[0].folderId, json.subjects[0].paused]).toEqual([null, false]);
   expect(json.subjects[0].icon).toBe('🧠');
   await expect(modal(page).locator('#bk-status')).toContainText('Último backup: hoje');
   await modal(page).getByRole('button', { name: 'Fechar' }).click();
@@ -503,4 +505,98 @@ test('comemoração: com "reduzir movimento" não aparece canvas nenhum', async 
   await page.waitForTimeout(500);
   expect(await fxCount(page)).toBe(0);
   await expect(page.getByRole('button', { name: 'Fazer backup agora' })).toBeVisible();
+});
+
+test('pastas: criar, mover matéria, recolher (lembra depois de recarregar), pausar, reativar, excluir e desfazer', async ({ page }) => {
+  await montarDados(page);
+  await page.goto('#/');
+  // sem pastas, a tela é a de sempre
+  await expect(page.locator('section.fold')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Estudar tudo · 1' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Nova pasta' }).click();
+  await modal(page).locator('#nm').fill('1º período');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  const pasta = page.locator('section.fold', { has: page.locator('.fold-name', { hasText: '1º período' }) });
+  await expect(pasta).toBeVisible();
+  await expect(pasta.locator('.fold-empty')).toBeVisible();
+  await expect(page.locator('section.fold[data-fold=sem-pasta]')).toContainText('Anatomia');
+
+  // mover a matéria pelo editor
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('[data-a=edit-subject]').click();
+  await modal(page).locator('#nm-folder').selectOption({ label: '1º período' });
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  await page.goto('#/');
+  await expect(pasta.locator('.item.subj', { hasText: 'Anatomia' })).toBeVisible();
+  await expect(page.locator('section.fold[data-fold=sem-pasta]')).toHaveCount(0);
+
+  // recolher e recarregar: continua recolhida
+  const cabeca = pasta.locator('.fold-btn');
+  await expect(cabeca).toHaveAttribute('aria-expanded', 'true');
+  await cabeca.click();
+  await expect(cabeca).toHaveAttribute('aria-expanded', 'false');
+  await expect(pasta.locator('.fold-body')).toBeHidden();
+  await page.reload();
+  await expect(cabeca).toHaveAttribute('aria-expanded', 'false');
+  await expect(pasta.locator('.item.subj', { hasText: 'Anatomia' })).toBeHidden();
+  await cabeca.click();
+  await expect(pasta.locator('.item.subj', { hasText: 'Anatomia' })).toBeVisible();
+
+  // pausar a pasta: os cards saem do "Estudar tudo"
+  await pasta.locator('[data-a=folder-menu]').click();
+  await modal(page).getByRole('button', { name: 'Pausar' }).click();
+  await expect(page.getByRole('link', { name: /Estudar tudo/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tudo em dia por hoje' })).toBeDisabled();
+  await expect(pasta.locator('.item.subj.paused .pause-chip')).toHaveText('Pasta pausada');
+  // a matéria abre, mas o estudo fica desativado, com o motivo e "Reativar pasta"
+  await pasta.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await expect(page.locator('.paused-bar')).toContainText('Matéria pausada');
+  await page.goto('#/');
+
+  // reativar: aviso com a ação de revisar a pasta toda hoje; nada de data muda
+  await pasta.locator('[data-a=folder-menu]').click();
+  await modal(page).getByRole('button', { name: 'Reativar' }).click();
+  const aviso = page.locator('.toast.has-act');
+  await expect(aviso).toContainText('1º período voltou!');
+  await expect(aviso.getByRole('button', { name: 'Revisar a pasta toda hoje' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Estudar tudo · 1' })).toBeVisible();
+
+  // excluir a pasta: a matéria vai para "Sem pasta"; Desfazer traz a pasta com a matéria
+  await pasta.locator('[data-a=folder-menu]').click();
+  await modal(page).getByRole('button', { name: 'Excluir' }).click();
+  await modal(page).locator('[data-x=yes]').click();
+  const aviso2 = page.locator('.toast.has-act', { hasText: 'Pasta foi para a lixeira' });
+  await expect(aviso2).toContainText('As matérias continuam em Sem pasta');
+  await expect(pasta).toHaveCount(0);
+  await expect(page.locator('.item.subj', { hasText: 'Anatomia' })).toBeVisible();
+  await expect(page.locator('section.fold')).toHaveCount(0); // sem pastas: a tela de sempre
+  await aviso2.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(page.getByText('Pasta restaurada', { exact: true })).toBeVisible();
+  await expect(pasta.locator('.item.subj', { hasText: 'Anatomia' })).toBeVisible();
+});
+
+test('matéria pausada: fora do "Estudar tudo", estudo desativado e "Reativar" avisa', async ({ page }) => {
+  await montarDados(page);
+  await page.goto('#/');
+  await page.locator('.item.subj', { hasText: 'Anatomia' }).click();
+  await page.locator('[data-a=edit-subject]').click();
+  const chave = modal(page).getByRole('switch', { name: 'Pausar matéria' });
+  await expect(chave).toHaveAttribute('aria-checked', 'false');
+  await chave.click();
+  await expect(chave).toHaveAttribute('aria-checked', 'true');
+  await modal(page).getByRole('button', { name: 'Salvar' }).click();
+  const faixa = page.locator('.paused-bar');
+  await expect(faixa).toContainText('Matéria pausada');
+  await expect(faixa.locator('button[disabled]')).toBeVisible();
+  await page.goto('#/');
+  const materia = page.locator('.item.subj', { hasText: 'Anatomia' });
+  await expect(materia.locator('.pause-chip')).toHaveText('Pausada');
+  await expect(page.getByRole('link', { name: /Estudar tudo/ })).toHaveCount(0);
+  await materia.click();
+  await faixa.getByRole('button', { name: 'Reativar' }).click();
+  await expect(page.locator('.toast.has-act')).toContainText('Anatomia voltou!');
+  await expect(page.locator('.paused-bar')).toHaveCount(0);
+  await page.goto('#/');
+  await expect(page.getByRole('link', { name: 'Estudar tudo · 1' })).toBeVisible();
 });

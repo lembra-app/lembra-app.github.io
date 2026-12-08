@@ -1,11 +1,12 @@
 /* Service worker do Lembra: abre sem internet e atualiza só quando a pessoa pedir.
    A lista abaixo e a versão são escritas por tools/build-sw.mjs (npm run build): não edite à mão. */
 /* BUILD:START */
-const VERSION = "c91b9d6a3b5c";
+const VERSION = "e9b4c91aebe9";
 const PRECACHE = [
   "app.js",
   "backup.js",
   "confete.js",
+  "filas.js",
   "fonts/OFL-fredoka.txt",
   "fonts/OFL-nunito.txt",
   "fonts/fredoka-latin-500-normal.woff2",

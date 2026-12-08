@@ -7,12 +7,14 @@
 
 import { DAY, schedule } from './scheduler.js';
 import { tx, askPersist } from './store.js';
+import { subjectActive, overdueCount, FOLDER_NAME_MAX } from './filas.js';
 
-const ALL = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings', 'trash', 'trash_data'];
+const ALL = ['subjects', 'decks', 'cards', 'revlog', 'images', 'settings', 'trash', 'trash_data', 'folders'];
 const LOCAL_EMAIL = 'modo local';
 const EXAM_RETENTION = 1.0;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMG_URL_RE = /^\/media\/[0-9a-f-]{36}$/;
+const ID_RE = /^[0-9a-f-]{36}$/; // mesmo formato do newId()
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -113,7 +115,21 @@ function parseSubject(b) {
     if (examMode && examUntil < isoDay()) throw invalid('A data da prova já passou.');
   }
   const icon = iconField(b.icon);
-  return { name, color, examMode, examUntil, icon, sent: new Set(Object.keys(b)) };
+  const folderId = b.folderId === undefined ? undefined : b.folderId;
+  if (folderId !== undefined && folderId !== null && (typeof folderId !== 'string' || !ID_RE.test(folderId))) throw invalid();
+  if (b.paused !== undefined && typeof b.paused !== 'boolean') throw invalid();
+  return { name, color, examMode, examUntil, icon, folderId, paused: b.paused, sent: new Set(Object.keys(b)) };
+}
+
+function parseFolder(b, partial = false) {
+  if (!isObj(b)) throw invalid();
+  const out = {};
+  if (!partial || b.name !== undefined) {
+    if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > FOLDER_NAME_MAX) throw invalid();
+    out.name = b.name.trim();
+  }
+  if (b.paused !== undefined) { if (typeof b.paused !== 'boolean') throw invalid(); out.paused = b.paused; }
+  return out;
 }
 
 function parseSide(s) {
@@ -149,7 +165,9 @@ export function examActive(mode, until) {
 const subjectOut = s => ({
   id: s.id, name: s.name, color: s.color, icon: s.icon ?? null, created: s.created,
   examMode: !!s.examMode, examUntil: s.examUntil ?? null, examActive: examActive(s.examMode, s.examUntil),
+  folderId: s.folderId ?? null, paused: s.paused === true,
 });
+const folderOut = f => ({ id: f.id, name: f.name, paused: f.paused === true, created: f.created });
 const deckOut = d => ({ id: d.id, subjectId: d.subjectId, name: d.name, created: d.created });
 const cardOut = c => ({
   id: c.id, deckId: c.deckId,
@@ -170,6 +188,11 @@ async function ownSubject(t, id) {
 async function ownDeck(t, id) {
   const r = await t.get('decks', id);
   if (!r) throw new HttpError(404, 'Baralho não encontrado.');
+  return r;
+}
+async function ownFolder(t, id) {
+  const r = await t.get('folders', id);
+  if (!r) throw new HttpError(404, 'Pasta não encontrada.');
   return r;
 }
 async function ownCard(t, id) {
@@ -233,7 +256,7 @@ async function dropImagesIfUnused(t, candidates) {
 // `trash_data` = retrato completo, mesma chave, lido só ao restaurar. Criar/remover mexe nos dois juntos.
 export const TRASH_DAYS = 30;
 export const TRASH_MS = TRASH_DAYS * DAY;
-const KIND_LABEL = { subject: 'a matéria', deck: 'o baralho', card: 'o card' };
+const KIND_LABEL = { subject: 'a matéria', deck: 'o baralho', card: 'o card', folder: 'a pasta' };
 const cardTitle = c => {
   const t = (c.front && c.front.t || '').replace(/\s+/g, ' ').trim();
   return t ? (t.length > 80 ? t.slice(0, 79) + '…' : t) : '(imagem)';
@@ -278,6 +301,31 @@ export async function moveToTrash(t, kind, rec, now = nowMs()) {
   for (const c of cards) await t.del('cards', c.id);
   for (const d of decks) await t.del('decks', d.id);
   if (subject) await t.del('subjects', subject.id);
+  return meta;
+}
+
+/**
+ * Move uma pasta para a lixeira (transação com subjects, trash e trash_data). As matérias NÃO são excluídas:
+ * passam para "Sem pasta". Os metadados guardam a lista `subjectIds` delas, para voltarem ao restaurar.
+ * `subjectIds` pode vir pronta (no "Substituir tudo" as matérias já saíram antes).
+ */
+export async function moveFolderToTrash(t, folder, now = nowMs(), subjectIds = null) {
+  let ids = subjectIds;
+  if (!ids) {
+    ids = [];
+    for (const s of await t.all('subjects')) {
+      if (s.folderId === folder.id) { ids.push(s.id); await t.put('subjects', { ...s, folderId: null }); }
+    }
+  }
+  const id = newId();
+  const meta = {
+    id, kind: 'folder', targetId: folder.id, deletedAt: now, title: folder.name, icon: null,
+    origin: { subjectId: null, subject: null, deckId: null, deck: null },
+    counts: { decks: 0, cards: 0, subjects: ids.length }, imageIds: [], subjectIds: ids,
+  };
+  await t.put('trash', meta);
+  await t.put('trash_data', { id, folder, subject: null, decks: [], cards: [], revlog: [] });
+  await t.del('folders', folder.id);
   return meta;
 }
 
@@ -349,7 +397,10 @@ async function plan(t, card, g, now) {
   return n;
 }
 
-/** Ao LIGAR o Modo prova, os cards em revisão da matéria marcados para depois de hoje vencem agora. */
+/**
+ * Traz para hoje os cards em revisão da matéria marcados para depois de hoje (vencem agora). Usado ao LIGAR o
+ * Modo prova e no "Revisar a matéria toda hoje" depois de reativar. Cards novos e em aprendizado não mudam.
+ */
 async function pullForwardForExam(t, subjectId) {
   const eod = endOfTodayMs(), now = nowMs();
   let n = 0;
@@ -359,6 +410,15 @@ async function pullForwardForExam(t, subjectId) {
     }
   }
   return n;
+}
+
+// ---------- pastas e pausa ----------
+const folderOf = (t, s) => (s && s.folderId ? t.get('folders', s.folderId) : null);
+async function isActive(t, s) { return subjectActive(s, await folderOf(t, s)); }
+async function subjectCards(t, subjectId) {
+  const out = [];
+  for (const d of await t.byIndex('decks', 'subjectId', subjectId)) out.push(...await t.byIndex('cards', 'deckId', d.id));
+  return out;
 }
 
 // ---------- imagens: avisos para a tela liberar as URLs ----------
@@ -396,6 +456,7 @@ route('GET', '/api/state', () => tx(ALL, 'readwrite', async t => {
     cards: (await t.all('cards')).map(cardOut),
     revlog: revlog.map(r => ({ cardId: r.cardId, deckId: r.deckId, ts: r.ts, g: r.g, prev: r.prev })),
     settings: await getSettings(t),
+    folders: (await t.all('folders')).map(folderOut),
   };
 }));
 
@@ -411,8 +472,11 @@ route('PUT', '/api/settings', (_, body) => {
 route('POST', '/api/subjects', (_, body) => {
   const b = parseSubject(body);
   return tx(ALL, 'readwrite', async t => {
+    const folderId = b.folderId ?? null;
+    if (folderId) await ownFolder(t, folderId);
     const s = { id: newId(), name: b.name.trim(), color: b.color, icon: b.icon, created: nowMs(),
-      examMode: !!b.examMode, examUntil: b.examUntil ?? null };
+      examMode: !!b.examMode, examUntil: b.examUntil ?? null, folderId, paused: b.paused === true };
+    if (!await isActive(t, s)) s.examMode = false; // pausada (ou em pasta pausada) não fica em Modo prova
     await t.put('subjects', s);
     const pulled = examActive(s.examMode, s.examUntil) ? await pullForwardForExam(t, s.id) : 0;
     return { ...subjectOut(s), pulledForward: pulled };
@@ -428,16 +492,72 @@ route('PUT', '/api/subjects/([^/]+)', ([sid], body) => {
     if (mode && until !== null && until < isoDay()) throw invalid('A data da prova já passou.');
     const wasActive = examActive(row.examMode, row.examUntil);
     const icon = b.sent.has('icon') ? b.icon : (row.icon ?? null); // sem `icon` no corpo: mantém o atual
-    const s = { ...row, name: b.name.trim(), color: b.color, icon, examMode: mode, examUntil: until };
+    const folderId = b.sent.has('folderId') ? (b.folderId ?? null) : (row.folderId ?? null);
+    if (folderId) await ownFolder(t, folderId);
+    const paused = typeof b.paused === 'boolean' ? b.paused : row.paused === true;
+    const s = { ...row, name: b.name.trim(), color: b.color, icon, examMode: mode, examUntil: until, folderId, paused };
+    const was = await isActive(t, row), now = await isActive(t, s);
+    // pausar (a matéria ou mudando para uma pasta pausada) desliga o Modo prova; a tela avisa antes
+    const examOff = !now && s.examMode;
+    if (examOff) s.examMode = false;
     await t.put('subjects', s);
     // só ao passar de inativo para ativo; renomear ou mudar a data com o modo já ativo não antecipa de novo
-    const pulled = examActive(mode, until) && !wasActive ? await pullForwardForExam(t, sid) : 0;
-    return { ...subjectOut(s), pulledForward: pulled };
+    const pulled = examActive(s.examMode, until) && !wasActive ? await pullForwardForExam(t, sid) : 0;
+    // ao reativar, nenhuma data muda: só conta o que já está vencido e entra na revisão de hoje
+    const reactivated = !was && now ? { overdue: overdueCount(await subjectCards(t, sid)) } : null;
+    return { ...subjectOut(s), pulledForward: pulled, examOff, reactivated };
   });
 });
 
 route('DELETE', '/api/subjects/([^/]+)', ([sid]) =>
   tx(ALL, 'readwrite', async t => trashOut(await moveToTrash(t, 'subject', await ownSubject(t, sid)))));
+
+// "Revisar a matéria toda hoje" (depois de reativar): só matéria ativa
+route('POST', '/api/subjects/([^/]+)/pull-forward', ([sid]) => tx(ALL, 'readwrite', async t => {
+  const s = await ownSubject(t, sid);
+  if (!await isActive(t, s)) throw new HttpError(409, 'Reative a matéria primeiro.');
+  return { pulled: await pullForwardForExam(t, sid) };
+}));
+
+// pastas (um nível só: pasta não tem pasta dentro)
+route('POST', '/api/folders', (_, body) => {
+  const b = parseFolder(body);
+  return tx(ALL, 'readwrite', async t => {
+    const f = { id: newId(), name: b.name, paused: b.paused === true, created: nowMs() };
+    await t.put('folders', f);
+    return folderOut(f);
+  });
+});
+
+route('PUT', '/api/folders/([^/]+)', ([fid], body) => {
+  const b = parseFolder(body, true);
+  return tx(ALL, 'readwrite', async t => {
+    const row = await ownFolder(t, fid);
+    const f = { ...row, ...b };
+    const subjects = (await t.all('subjects')).filter(s => s.folderId === fid);
+    const wasActive = new Map(subjects.map(s => [s.id, subjectActive(s, row)]));
+    await t.put('folders', f);
+    let examOff = 0, overdue = 0, back = 0;
+    for (const s of subjects) {
+      const act = subjectActive(s, f);
+      if (!act && s.examMode) { await t.put('subjects', { ...s, examMode: false }); examOff++; }
+      if (act && !wasActive.get(s.id)) { back++; overdue += overdueCount(await subjectCards(t, s.id)); }
+    }
+    const reactivated = row.paused && !f.paused ? { subjects: back, overdue } : null;
+    return { ...folderOut(f), examOff, reactivated };
+  });
+});
+
+route('DELETE', '/api/folders/([^/]+)', ([fid]) =>
+  tx(ALL, 'readwrite', async t => trashOut(await moveFolderToTrash(t, await ownFolder(t, fid)))));
+
+// "Revisar a pasta toda hoje": cada matéria ativa da pasta
+route('POST', '/api/folders/([^/]+)/pull-forward', ([fid]) => tx(ALL, 'readwrite', async t => {
+  const f = await ownFolder(t, fid);
+  let pulled = 0;
+  for (const s of await t.all('subjects')) if (s.folderId === fid && subjectActive(s, f)) pulled += await pullForwardForExam(t, s.id);
+  return { pulled };
+}));
 
 // baralhos
 route('POST', '/api/decks', (_, body) => {
@@ -572,16 +692,33 @@ async function missingParent(t, e) {
 route('POST', '/api/trash/([^/]+)/restore', ([id]) => tx(ALL, 'readwrite', async t => {
   const e = await t.get('trash', id);
   if (!e) throw new HttpError(404, 'Este item não está mais na lixeira.');
-  const main = { subject: 'subjects', deck: 'decks', card: 'cards' }[e.kind];
+  const main = { subject: 'subjects', deck: 'decks', card: 'cards', folder: 'folders' }[e.kind];
   if (await t.get(main, e.targetId)) throw new HttpError(409, 'Este item já existe (voltou por um backup). Pode apagar da lixeira.');
   const why = await missingParent(t, e);
   if (why) throw new HttpError(409, why);
   const snap = await t.get('trash_data', id);
   if (!snap) throw new HttpError(500, 'A lixeira está incompleta; não consegui restaurar.');
   // devolve como estava (raw: sem mexer em `updated`), sem nunca sobrescrever o que já existe
+  if (e.kind === 'folder') {
+    const n = { subjects: 0 };
+    // a pasta volta e leva de volta só as matérias da lista que ainda existem E ainda estão sem pasta
+    await t.put('folders', snap.folder, { raw: true });
+    for (const sid of e.subjectIds || []) {
+      const s = await t.get('subjects', sid);
+      if (s && !s.folderId) { await t.put('subjects', { ...s, folderId: snap.folder.id }); n.subjects++; }
+    }
+    await t.del('trash', id);
+    await t.del('trash_data', id);
+    return { kind: e.kind, targetId: e.targetId, title: e.title, restored: n };
+  }
   const n = { decks: 0, cards: 0, revlog: 0 };
   const putMissing = async (store, rec, k) => { if (!await t.get(store, rec.id)) { await t.put(store, rec, { raw: true }); if (k) n[k]++; } };
-  if (snap.subject) await putMissing('subjects', snap.subject);
+  if (snap.subject) {
+    // a pasta é só visual: se ela não existe mais, a matéria volta em "Sem pasta"
+    const s = { ...snap.subject, folderId: snap.subject.folderId ?? null, paused: snap.subject.paused === true };
+    if (s.folderId && !await t.get('folders', s.folderId)) s.folderId = null;
+    await putMissing('subjects', s);
+  }
   for (const d of snap.decks) await putMissing('decks', d, 'decks');
   for (const c of snap.cards) await putMissing('cards', c, 'cards');
   for (const r of snap.revlog) await putMissing('revlog', r, 'revlog');

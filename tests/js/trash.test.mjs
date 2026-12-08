@@ -271,12 +271,12 @@ test('"Substituir tudo" que falha no meio não muda nada (nem a lixeira)', async
   assert.deepEqual(await dump(), before);
 });
 
-test('o arquivo de backup não leva a lixeira (formato versão 2 igual)', async () => {
+test('o arquivo de backup não leva a lixeira (formato versão 3)', async () => {
   const a = await seed();
   await del(`/api/cards/${a.c2.id}`);
   const b = await buildBackup();
-  assert.equal(b.version, 2);
-  assert.deepEqual(Object.keys(b).sort(), ['appVersion', 'cards', 'decks', 'exportedAt', 'format', 'images', 'revlog', 'settings', 'subjects', 'version']);
+  assert.equal(b.version, 3);
+  assert.deepEqual(Object.keys(b).sort(), ['appVersion', 'cards', 'decks', 'exportedAt', 'folders', 'format', 'images', 'revlog', 'settings', 'subjects', 'version']);
   assert.ok(!b.cards.some((c) => c.id === a.c2.id));
   // backup v1 e v2 continuam importando em cima de um banco com lixeira
   for (const v of [1, 2]) {
@@ -287,8 +287,8 @@ test('o arquivo de backup não leva a lixeira (formato versão 2 igual)', async 
   assert.equal((await get('/api/trash')).count, 1);
 });
 
-test('upgrade do banco da versão 2 (com dados) para a 3: nada se perde e a lixeira funciona', async () => {
-  assert.equal(DB_VERSION, 3);
+test('upgrade do banco da versão 2 (com dados) para a atual: nada se perde e a lixeira funciona', async () => {
+  assert.equal(DB_VERSION, 4);
   await new Promise((res, rej) => {
     const r = indexedDB.open(DB_NAME, 2);
     r.onupgradeneeded = () => {
